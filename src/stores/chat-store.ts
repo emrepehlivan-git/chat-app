@@ -1,0 +1,165 @@
+import { create } from "zustand";
+import type { Attachment } from "@/lib/types";
+import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE } from "@/lib/validation";
+
+/** Yeni seçilen dosya veya iletilen mesajın mevcut eki. */
+export type OutgoingAttachment = File | Attachment;
+
+export type PendingMessage = {
+  clientId: string;
+  conversationId: string;
+  body: string;
+  attachments: OutgoingAttachment[];
+  forwarded: boolean;
+  createdAt: string;
+  failed: boolean;
+  error?: string;
+  /** Yükleme ilerlemesi, 0 ile 1 arasında. */
+  progress?: number;
+};
+
+export type ConnectionStatus = "connecting" | "connected" | "disconnected";
+
+type ChatState = {
+  connection: ConnectionStatus;
+  onlineUserIds: Set<string>;
+  /** conversationId -> yazmakta olan kullanıcı kimlikleri */
+  typing: Record<string, string[]>;
+  drafts: Record<string, string>;
+  draftFiles: Record<string, File[]>;
+  draftFileErrors: Record<string, string | undefined>;
+  /** Sunucudan onay bekleyen veya gönderilemeyen mesajlar. */
+  pending: Record<string, PendingMessage[]>;
+  newChatOpen: boolean;
+  profileOpen: boolean;
+
+  setConnection: (status: ConnectionStatus) => void;
+  setOnlineUsers: (ids: string[]) => void;
+  setUserOnline: (id: string, online: boolean) => void;
+  setTyping: (conversationId: string, userId: string, isTyping: boolean) => void;
+  setDraft: (conversationId: string, value: string) => void;
+  /** Sınırı aşan dosyalar eklenmez; neden sohbetin hata alanına yazılır. */
+  addDraftFiles: (conversationId: string, files: File[]) => void;
+  removeDraftFile: (conversationId: string, index: number) => void;
+  clearDraftFiles: (conversationId: string) => void;
+  setPendingProgress: (conversationId: string, clientId: string, progress: number) => void;
+  addPending: (message: PendingMessage) => void;
+  markPendingFailed: (conversationId: string, clientId: string, error: string) => void;
+  retryPending: (conversationId: string, clientId: string) => void;
+  removePending: (conversationId: string, clientId: string) => void;
+  setNewChatOpen: (open: boolean) => void;
+  setProfileOpen: (open: boolean) => void;
+};
+
+export const useChatStore = create<ChatState>((set) => ({
+  connection: "connecting",
+  onlineUserIds: new Set(),
+  typing: {},
+  drafts: {},
+  draftFiles: {},
+  draftFileErrors: {},
+  pending: {},
+  newChatOpen: false,
+  profileOpen: false,
+
+  setConnection: (connection) => set({ connection }),
+  setOnlineUsers: (ids) => set({ onlineUserIds: new Set(ids) }),
+  setUserOnline: (id, online) =>
+    set((state) => {
+      const next = new Set(state.onlineUserIds);
+      if (online) next.add(id);
+      else next.delete(id);
+      return { onlineUserIds: next };
+    }),
+  setTyping: (conversationId, userId, isTyping) =>
+    set((state) => {
+      const current = state.typing[conversationId] ?? [];
+      if (isTyping === current.includes(userId)) return state;
+      return {
+        typing: {
+          ...state.typing,
+          [conversationId]: isTyping
+            ? [...current, userId]
+            : current.filter((id) => id !== userId),
+        },
+      };
+    }),
+  setDraft: (conversationId, value) =>
+    set((state) => ({ drafts: { ...state.drafts, [conversationId]: value } })),
+  addDraftFiles: (conversationId, files) =>
+    set((state) => {
+      const current = state.draftFiles[conversationId] ?? [];
+      const fitting = files.filter((file) => file.size <= ATTACHMENT_MAX_BYTES);
+      const room = ATTACHMENTS_PER_MESSAGE - current.length;
+      const error =
+        fitting.length < files.length
+          ? "Dosya en fazla 50 MB olabilir."
+          : fitting.length > room
+            ? `Bir mesaja en fazla ${ATTACHMENTS_PER_MESSAGE} dosya eklenebilir.`
+            : undefined;
+      return {
+        draftFiles: { ...state.draftFiles, [conversationId]: [...current, ...fitting.slice(0, Math.max(room, 0))] },
+        draftFileErrors: { ...state.draftFileErrors, [conversationId]: error },
+      };
+    }),
+  removeDraftFile: (conversationId, index) =>
+    set((state) => ({
+      draftFiles: {
+        ...state.draftFiles,
+        [conversationId]: (state.draftFiles[conversationId] ?? []).filter((_, i) => i !== index),
+      },
+      draftFileErrors: { ...state.draftFileErrors, [conversationId]: undefined },
+    })),
+  clearDraftFiles: (conversationId) =>
+    set((state) => ({
+      draftFiles: { ...state.draftFiles, [conversationId]: [] },
+      draftFileErrors: { ...state.draftFileErrors, [conversationId]: undefined },
+    })),
+  setPendingProgress: (conversationId, clientId, progress) =>
+    set((state) => ({
+      pending: {
+        ...state.pending,
+        [conversationId]: (state.pending[conversationId] ?? []).map((m) =>
+          m.clientId === clientId ? { ...m, progress } : m,
+        ),
+      },
+    })),
+  addPending: (message) =>
+    set((state) => ({
+      pending: {
+        ...state.pending,
+        [message.conversationId]: [...(state.pending[message.conversationId] ?? []), message],
+      },
+    })),
+  markPendingFailed: (conversationId, clientId, error) =>
+    set((state) => ({
+      pending: {
+        ...state.pending,
+        [conversationId]: (state.pending[conversationId] ?? []).map((m) =>
+          m.clientId === clientId ? { ...m, failed: true, error } : m,
+        ),
+      },
+    })),
+  retryPending: (conversationId, clientId) =>
+    set((state) => ({
+      pending: {
+        ...state.pending,
+        [conversationId]: (state.pending[conversationId] ?? []).map((m) =>
+          m.clientId === clientId ? { ...m, failed: false, error: undefined, progress: undefined } : m,
+        ),
+      },
+    })),
+  removePending: (conversationId, clientId) =>
+    set((state) => {
+      const current = state.pending[conversationId];
+      if (!current?.some((m) => m.clientId === clientId)) return state;
+      return {
+        pending: {
+          ...state.pending,
+          [conversationId]: current.filter((m) => m.clientId !== clientId),
+        },
+      };
+    }),
+  setNewChatOpen: (newChatOpen) => set({ newChatOpen }),
+  setProfileOpen: (profileOpen) => set({ profileOpen }),
+}));
