@@ -1,8 +1,9 @@
 "use client";
 
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowLeft, Ban, Forward, Lock, LockKeyhole, Search, ShieldCheck } from "lucide-react";
+import { ArrowDown, ArrowLeft, Ban, Eraser, Forward, Lock, LockKeyhole, Search, ShieldCheck, Trash2 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useMessageSearch } from "@/hooks/use-message-search";
 import { useSendMessage } from "@/hooks/use-send-message";
@@ -19,8 +20,9 @@ import { Composer } from "./composer";
 import { DeleteMessageDialog } from "./delete-message-dialog";
 import { ForwardDialog } from "./forward-dialog";
 import { Highlight } from "./highlight";
+import { ActionMenu, MessageMenu } from "./action-menu";
+import { ClearConversationDialog, type ClearMode } from "./clear-conversation-dialog";
 import { AttachmentChip, MessageAttachments } from "./message-attachments";
-import { MessageMenu } from "./message-menu";
 import { MessageSearchBar } from "./message-search-bar";
 import { SecurityDialog } from "./security-dialog";
 
@@ -35,6 +37,14 @@ export function ConversationView({ conversationId }: { conversationId: string })
     queryFn: fetchConversations,
   });
   const conversation = conversations?.find((c) => c.id === conversationId);
+
+  // Sohbet başka bir cihazda silinince bu ekranda kalınmasın.
+  const router = useRouter();
+  const shownId = useRef<string | null>(null);
+  useEffect(() => {
+    if (conversation) shownId.current = conversation.id;
+    else if (shownId.current === conversationId) router.replace("/chat");
+  }, [conversation, conversationId, router]);
 
   if (!conversation) {
     return (
@@ -65,6 +75,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
   const addDraftFiles = useChatStore((s) => s.addDraftFiles);
   const [forwarding, setForwarding] = useState<ChatMessage | null>(null);
   const [deleting, setDeleting] = useState<ChatMessage | null>(null);
+  const [clearing, setClearing] = useState<ClearMode | null>(null);
   const [dragging, setDragging] = useState(false);
 
   const client = useQueryClient();
@@ -240,6 +251,14 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
         >
           <Search size={20} aria-hidden="true" />
         </button>
+        <ActionMenu
+          label="Sohbet seçenekleri"
+          buttonClassName={() => "icon-btn"}
+          items={[
+            { label: "Sohbeti temizle", icon: Eraser, onSelect: () => setClearing("clear") },
+            { label: "Sohbeti sil", icon: Trash2, onSelect: () => setClearing("delete"), danger: true },
+          ]}
+        />
       </header>
 
       {search.open && (
@@ -374,6 +393,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
       />
       <ForwardDialog message={forwarding} myId={myId} onForward={forward} onClose={() => setForwarding(null)} />
       <DeleteMessageDialog message={deleting} myId={myId} onClose={() => setDeleting(null)} />
+      <ClearConversationDialog conversationId={conversationId} mode={clearing} onClose={() => setClearing(null)} />
       <SecurityDialog
         open={securityOpen}
         onClose={() => setSecurityOpen(false)}
@@ -450,7 +470,6 @@ function MessageRow({
           <span>
             <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>
             {seen && " · Görüldü"}
-            {security === "legacy" && " · Şifresiz"}
           </span>
         </div>
       )}

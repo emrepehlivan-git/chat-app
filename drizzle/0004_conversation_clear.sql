@@ -1,0 +1,2 @@
+ALTER TABLE "conversation_members" ADD COLUMN "cleared_message_id" bigint DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "conversation_members" ADD COLUMN "hidden_at" timestamp with time zone;

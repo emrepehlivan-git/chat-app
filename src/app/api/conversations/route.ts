@@ -8,6 +8,7 @@ import {
   createDirectConversation,
   createGroupConversation,
   listConversations,
+  unhideConversation,
 } from "@/server/chat-service";
 import { getIO, userRoom } from "@/server/io";
 
@@ -39,7 +40,12 @@ export async function POST(request: Request) {
   if (input.type === "direct") {
     const result = await createDirectConversation(me.id, others[0]);
     id = result.id;
-    if (result.created) notify = [me.id, others[0]];
+    if (result.created) {
+      notify = [me.id, others[0]];
+    } else {
+      await unhideConversation(id, me.id);
+      notify = [me.id];
+    }
   } else {
     const result = await createGroupConversation(me.id, input.name, others);
     id = result.id;

@@ -1,5 +1,12 @@
 import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
-import type { ChatMessage, ConversationSummary, MessagePage, MessageRef, PublicUser } from "./types";
+import type {
+  ChatMessage,
+  ConversationClear,
+  ConversationSummary,
+  MessagePage,
+  MessageRef,
+  PublicUser,
+} from "./types";
 
 export const queryKeys = {
   me: ["me"] as const,
@@ -113,6 +120,27 @@ export function applyMessageHidden(client: QueryClient, { conversationId, messag
     .getQueryData<ConversationSummary[]>(queryKeys.conversations)
     ?.some((c) => c.id === conversationId && c.lastMessage?.id === messageId);
   if (wasLast) void client.invalidateQueries({ queryKey: queryKeys.conversations });
+}
+
+/** "Sohbeti temizle" mesajları yalnızca bu kullanıcıdan kaldırır; "Sohbeti sil" sohbeti listeden de kaldırır. */
+export function applyConversationCleared(client: QueryClient, { conversationId, hidden }: ConversationClear) {
+  const queryKey = queryKeys.messages(conversationId);
+  if (hidden) {
+    client.removeQueries({ queryKey });
+    client.setQueryData<ConversationSummary[]>(queryKeys.conversations, (list) =>
+      list?.filter((c) => c.id !== conversationId),
+    );
+  } else {
+    client.setQueryData<InfiniteData<MessagePage, number | undefined>>(queryKey, (data) =>
+      data && { pages: [{ messages: [], nextCursor: null }], pageParams: [undefined] },
+    );
+    client.setQueryData<ConversationSummary[]>(queryKeys.conversations, (list) =>
+      list?.map((c) => (c.id === conversationId ? { ...c, lastMessage: null, unreadCount: 0 } : c)),
+    );
+    // Temizleme sırasında gelen bir mesaj kaybolmasın.
+    void client.invalidateQueries({ queryKey });
+  }
+  void refetchIfInFlight(client, queryKeys.conversations);
 }
 
 /** Bir kullanıcının adı değişince görünen her yeri günceller. */

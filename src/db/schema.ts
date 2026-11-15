@@ -104,6 +104,10 @@ export const conversationMembers = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     lastReadMessageId: bigint("last_read_message_id", { mode: "number" }).notNull().default(0),
+    // "Sohbeti temizle/sil": bu kimliğe kadarki mesajlar yalnızca bu üyeden gizlenir.
+    clearedMessageId: bigint("cleared_message_id", { mode: "number" }).notNull().default(0),
+    // "Sohbeti sil": sohbet bu üyenin listesinden kalkar; yeni mesaj gelince geri döner.
+    hiddenAt: timestamp("hidden_at", { withTimezone: true }),
   },
   (t) => [
     primaryKey({ columns: [t.conversationId, t.userId] }),

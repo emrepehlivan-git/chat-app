@@ -159,6 +159,11 @@ export const typingSchema = z.object({
   isTyping: z.boolean(),
 });
 
+export const clearConversationSchema = z.object({
+  conversationId: z.uuid(),
+  hidden: z.boolean(),
+});
+
 export const readSchema = z.object({
   conversationId: z.uuid(),
   messageId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),

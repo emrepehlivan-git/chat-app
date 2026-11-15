@@ -1,12 +1,39 @@
 "use client";
 
-import { EllipsisVertical, Forward, Trash2 } from "lucide-react";
+import { EllipsisVertical, Forward, type LucideIcon, Trash2 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 const VIEWPORT_GAP = 8;
 
+export type ActionMenuItem = { label: string; icon: LucideIcon; onSelect: () => void; danger?: boolean };
+
 export function MessageMenu({ onForward, onDelete }: { onForward?: () => void; onDelete: () => void }) {
+  const items: ActionMenuItem[] = [
+    ...(onForward ? [{ label: "İlet", icon: Forward, onSelect: onForward }] : []),
+    { label: "Sil", icon: Trash2, onSelect: onDelete },
+  ];
+  return (
+    <ActionMenu
+      label="Mesaj seçenekleri"
+      items={items}
+      buttonClassName={(open) => `msg__more${open ? " msg__more--open" : ""}`}
+      iconSize={16}
+    />
+  );
+}
+
+export function ActionMenu({
+  label,
+  items,
+  buttonClassName,
+  iconSize = 20,
+}: {
+  label: string;
+  items: ActionMenuItem[];
+  buttonClassName: (open: boolean) => string;
+  iconSize?: number;
+}) {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -75,13 +102,14 @@ export function MessageMenu({ onForward, onDelete }: { onForward?: () => void; o
       <button
         ref={buttonRef}
         type="button"
-        className={`msg__more${open ? " msg__more--open" : ""}`}
-        aria-label="Mesaj seçenekleri"
+        className={buttonClassName(open)}
+        aria-label={label}
+        title={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <EllipsisVertical size={16} aria-hidden="true" />
+        <EllipsisVertical size={iconSize} aria-hidden="true" />
       </button>
       {open &&
         createPortal(
@@ -89,20 +117,22 @@ export function MessageMenu({ onForward, onDelete }: { onForward?: () => void; o
             ref={menuRef}
             className="menu"
             role="menu"
-            aria-label="Mesaj seçenekleri"
+            aria-label={label}
             style={position ?? { visibility: "hidden", top: 0, left: 0 }}
             onKeyDown={onKeyDown}
           >
-            {onForward && (
-              <button type="button" className="menu__item" role="menuitem" onClick={() => choose(onForward)}>
-                <Forward size={16} aria-hidden="true" />
-                İlet
+            {items.map(({ label: itemLabel, icon: Icon, onSelect, danger }) => (
+              <button
+                key={itemLabel}
+                type="button"
+                className={`menu__item${danger ? " menu__item--danger" : ""}`}
+                role="menuitem"
+                onClick={() => choose(onSelect)}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {itemLabel}
               </button>
-            )}
-            <button type="button" className="menu__item" role="menuitem" onClick={() => choose(onDelete)}>
-              <Trash2 size={16} aria-hidden="true" />
-              Sil
-            </button>
+            ))}
           </div>,
           document.body,
         )}

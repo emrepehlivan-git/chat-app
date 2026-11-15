@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, ne, notExists, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   attachments,
@@ -27,12 +27,20 @@ const toWireMessage = (row: MessageRow): WireMessage => ({
   deletedAt: row.deletedAt?.toISOString() ?? null,
 });
 
-const notHiddenFor = (userId: string) =>
-  notExists(
-    db
-      .select({ messageId: hiddenMessages.messageId })
-      .from(hiddenMessages)
-      .where(and(eq(hiddenMessages.messageId, messages.id), eq(hiddenMessages.userId, userId))),
+/** "Benden sil" ile gizlenen ve sohbet temizlenirken kalan mesajlar bu kullanıcıya görünmez. */
+const visibleTo = (userId: string) =>
+  and(
+    notExists(
+      db
+        .select({ messageId: hiddenMessages.messageId })
+        .from(hiddenMessages)
+        .where(and(eq(hiddenMessages.messageId, messages.id), eq(hiddenMessages.userId, userId))),
+    ),
+    sql`${messages.id} > coalesce((
+      select ${conversationMembers.clearedMessageId} from ${conversationMembers}
+      where ${conversationMembers.conversationId} = ${messages.conversationId}
+        and ${conversationMembers.userId} = ${userId}
+    ), 0)`,
   );
 
 /** Bildirilen ekler gönderene ve bu sohbete ait değilse veya başka mesajda kullanıldıysa fırlatılır. */
@@ -101,12 +109,12 @@ export async function listConversations(userId: string): Promise<WireConversatio
         where ${messages.conversationId} = ${conversations.id}
           and ${messages.id} > ${conversationMembers.lastReadMessageId}
           and ${messages.senderId} <> ${userId}
-          and ${notHiddenFor(userId)}
+          and ${visibleTo(userId)}
       )`,
     })
     .from(conversationMembers)
     .innerJoin(conversations, eq(conversations.id, conversationMembers.conversationId))
-    .where(eq(conversationMembers.userId, userId))
+    .where(and(eq(conversationMembers.userId, userId), isNull(conversationMembers.hiddenAt)))
     .orderBy(desc(conversations.lastMessageAt));
 
   if (rows.length === 0) return [];
@@ -127,7 +135,7 @@ export async function listConversations(userId: string): Promise<WireConversatio
     db
       .selectDistinctOn([messages.conversationId])
       .from(messages)
-      .where(and(inArray(messages.conversationId, ids), notHiddenFor(userId)))
+      .where(and(inArray(messages.conversationId, ids), visibleTo(userId)))
       .orderBy(messages.conversationId, desc(messages.id)),
   ]);
 
@@ -159,7 +167,7 @@ export async function listMessages(
       and(
         eq(messages.conversationId, conversationId),
         before ? lt(messages.id, before) : undefined,
-        notHiddenFor(userId),
+        visibleTo(userId),
       ),
     )
     .orderBy(desc(messages.id))
@@ -225,6 +233,11 @@ export async function saveMessage({
       .update(conversations)
       .set({ lastMessageAt: row.createdAt })
       .where(eq(conversations.id, input.conversationId));
+    // Silinen sohbet, WhatsApp'taki gibi yeni mesajla listeye geri döner.
+    await tx
+      .update(conversationMembers)
+      .set({ hiddenAt: null })
+      .where(and(eq(conversationMembers.conversationId, input.conversationId), isNotNull(conversationMembers.hiddenAt)));
     await tx
       .update(conversationMembers)
       .set({ lastReadMessageId: sql`greatest(${conversationMembers.lastReadMessageId}, ${row.id})` })
@@ -280,6 +293,39 @@ export async function hideMessage(messageId: number, userId: string) {
   if (!row || !(await isMember(row.conversationId, userId))) return null;
   await db.insert(hiddenMessages).values({ userId, messageId }).onConflictDoNothing();
   return row.conversationId;
+}
+
+/**
+ * Sohbetin şu ana kadarki mesajlarını yalnızca bu kullanıcıdan gizler; diğer üyeler etkilenmez.
+ * `hide` ile sohbet listeden de kalkar ("Sohbeti sil"). Üye değilse false döner.
+ */
+export async function clearConversation(conversationId: string, userId: string, hide: boolean) {
+  const lastId = sql`coalesce((
+    select max(${messages.id}) from ${messages} where ${messages.conversationId} = ${conversationId}
+  ), 0)`;
+  const updated = await db
+    .update(conversationMembers)
+    .set({
+      // Okuma imleci değişmez: silmek karşı tarafa "görüldü" göstermesin. Okunmamış sayacı
+      // zaten yalnızca görünen mesajları sayar.
+      clearedMessageId: sql`greatest(${conversationMembers.clearedMessageId}, ${lastId})`,
+      ...(hide ? { hiddenAt: new Date() } : {}),
+    })
+    .where(
+      and(eq(conversationMembers.conversationId, conversationId), eq(conversationMembers.userId, userId)),
+    )
+    .returning({ conversationId: conversationMembers.conversationId });
+  return updated.length > 0;
+}
+
+/** Sohbeti silen kişi aynı kişiyle yeniden sohbet açınca boş sohbet listesine geri gelir. */
+export async function unhideConversation(conversationId: string, userId: string) {
+  await db
+    .update(conversationMembers)
+    .set({ hiddenAt: null })
+    .where(
+      and(eq(conversationMembers.conversationId, conversationId), eq(conversationMembers.userId, userId)),
+    );
 }
 
 /** Okuma imlecini yalnızca ileri ve yalnızca sohbette gerçekten var olan bir mesaja taşır. */

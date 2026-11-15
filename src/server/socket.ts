@@ -3,10 +3,11 @@ import { Server } from "socket.io";
 import { auth, toPublicUser } from "@/lib/better-auth";
 import { hitLimit } from "@/lib/rate-limit";
 import type { PublicUser, SendAck } from "@/lib/types";
-import { deleteMessageSchema, readSchema, sendMessageSchema, SOCKET_MAX_BYTES, typingSchema } from "@/lib/validation";
+import { clearConversationSchema, deleteMessageSchema, readSchema, sendMessageSchema, SOCKET_MAX_BYTES, typingSchema } from "@/lib/validation";
 import { removeAttachmentFiles } from "./attachment-store";
 import {
   AttachmentLinkError,
+  clearConversation,
   deleteMessageForEveryone,
   getMemberIds,
   getMemberKeys,
@@ -164,6 +165,26 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       } catch (error) {
         console.error("Mesaj silinemedi:", error);
         ack({ ok: false, error: "Mesaj silinemedi." });
+      }
+    });
+
+    socket.on("conversation:clear", async (payload, ack) => {
+      if (typeof ack !== "function") return;
+      try {
+        const parsed = clearConversationSchema.safeParse(payload);
+        if (!parsed.success) return ack({ ok: false, error: "İstek geçersiz." });
+        if (hitLimit(`clear:${user.id}`, 10, 10_000)) {
+          return ack({ ok: false, error: "Çok hızlı işlem yapıyorsunuz. Biraz bekleyin." });
+        }
+        const { conversationId, hidden } = parsed.data;
+        if (!(await clearConversation(conversationId, user.id, hidden))) {
+          return ack({ ok: false, error: "Sohbet bulunamadı." });
+        }
+        ack({ ok: true });
+        io.to(userRoom(user.id)).emit("conversation:cleared", { conversationId, hidden });
+      } catch (error) {
+        console.error("Sohbet temizlenemedi:", error);
+        ack({ ok: false, error: "Sohbet silinemedi." });
       }
     });
 

@@ -120,6 +120,8 @@ export type SendAck =
 export type DeleteScope = "me" | "everyone";
 export type DeleteAck = { ok: true } | { ok: false; error: string };
 export type MessageRef = { conversationId: string; messageId: number };
+/** hidden: "Sohbeti sil" (listeden de kalkar). false: "Sohbeti temizle". */
+export type ConversationClear = { conversationId: string; hidden: boolean };
 
 export type ServerToClientEvents = {
   "message:new": (message: WireMessage) => void;
@@ -128,6 +130,8 @@ export type ServerToClientEvents = {
   /** Kullanıcı mesajı kendinden sildi; yalnızca kendi diğer cihazlarına gider. */
   "message:hidden": (payload: MessageRef) => void;
   "conversation:new": (payload: { conversationId: string }) => void;
+  /** Kullanıcı sohbeti kendisi için temizledi veya sildi; yalnızca kendi cihazlarına gider. */
+  "conversation:cleared": (payload: ConversationClear) => void;
   "conversation:read": (payload: {
     conversationId: string;
     userId: string;
@@ -149,6 +153,7 @@ export type ClientToServerEvents = {
     payload: { messageId: number; scope: DeleteScope },
     ack: (result: DeleteAck) => void,
   ) => void;
+  "conversation:clear": (payload: ConversationClear, ack: (result: DeleteAck) => void) => void;
   typing: (payload: { conversationId: string; isTyping: boolean }) => void;
   "conversation:read": (payload: { conversationId: string; messageId: number }) => void;
 };

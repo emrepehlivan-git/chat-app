@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
+  applyConversationCleared,
   applyMessageDeleted,
   applyMessageHidden,
   applyMessageToConversations,
@@ -102,6 +103,9 @@ export function useChatSocket(myId: string) {
     });
     socket.on("conversation:new", () => {
       client.invalidateQueries({ queryKey: queryKeys.conversations });
+    });
+    socket.on("conversation:cleared", (payload) => {
+      decryptQueue = decryptQueue.then(() => applyConversationCleared(client, payload));
     });
     socket.on("conversation:read", (payload) => applyRead(client, payload, myId));
     socket.on("user:updated", (user) => applyUserUpdate(client, user));
