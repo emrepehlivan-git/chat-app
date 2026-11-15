@@ -1,0 +1,392 @@
+import type { KeyBackup, KeyBundle, MessageEnvelope } from "@/lib/types";
+
+/**
+ * Uçtan uca şifreleme ilkelleri. Yalnızca WebCrypto kullanır; tarayıcıda da Node'da da çalışır.
+ *
+ * Her kullanıcının bir kimliği vardır: şifreleme için ECDH P-256, imza için ECDSA P-256.
+ * Her mesaj rastgele bir içerik anahtarıyla AES-256-GCM ile şifrelenir. İçerik anahtarı, tek kullanımlık
+ * bir ECDH anahtarı ve HKDF ile her alıcının (gönderen dahil) kimlik anahtarına sarılır, zarf gönderenin
+ * anahtarıyla imzalanır. Sohbet, gönderen ve clientId şifrelemeye bağlıdır; sunucu bir mesajı başka bir
+ * sohbete taşıyamaz veya başkasının ağzından yazamaz.
+ */
+
+const VERSION = 2;
+const WRAP_INFO = "sohbet-e2e/v1/wrap";
+const BACKUP_INFO = "sohbet-e2e/v1/backup";
+const KEY_ID_LABEL = "sohbet-e2e/v1/key-id";
+const SAFETY_LABEL = "sohbet-e2e/v1/safety-number";
+const ECDH = { name: "ECDH", namedCurve: "P-256" } as const;
+const ECDSA = { name: "ECDSA", namedCurve: "P-256" } as const;
+const ECDSA_SIGN = { name: "ECDSA", hash: "SHA-256" } as const;
+const BACKUP_VERSION = 2;
+const PBKDF2_ITERATIONS = 600_000; // OWASP'ın PBKDF2-SHA256 önerisi.
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+type Bytes = Uint8Array<ArrayBuffer>;
+
+const utf8 = (text: string): Bytes => encoder.encode(text) as Bytes;
+const randomBytes = (length: number): Bytes => crypto.getRandomValues(new Uint8Array(length));
+
+export function toBase64(bytes: ArrayBuffer | Uint8Array) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = "";
+  for (let i = 0; i < view.length; i += 0x8000) {
+    binary += String.fromCharCode(...view.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+export function fromBase64(text: string): Bytes {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** crypto.subtle yalnızca güvenli bağlamda (HTTPS veya localhost) vardır. */
+export const isE2ESupported = () =>
+  typeof crypto !== "undefined" && Boolean(crypto.subtle) && typeof indexedDB !== "undefined";
+
+export type Identity = {
+  userId: string;
+  keyId: string;
+  encryptionKey: string;
+  signingKey: string;
+  // Çıkarılamaz anahtarlar: XSS bile olsa dışarı kopyalanamaz.
+  encryptionPrivate: CryptoKey;
+  signingPrivate: CryptoKey;
+};
+
+type PublicBundle = Pick<KeyBundle, "userId" | "keyId" | "encryptionKey" | "signingKey">;
+
+/** Anahtar kimliği, kullanıcıya ve açık anahtarlara bağlı bir özettir; sunucu bunu bozmadan anahtarı değiştiremez. */
+export async function computeKeyId(userId: string, encryptionKey: string, signingKey: string) {
+  const data = utf8(JSON.stringify([KEY_ID_LABEL, userId, encryptionKey, signingKey]));
+  return toBase64(await crypto.subtle.digest("SHA-256", data));
+}
+
+const importEncryptionPublic = (key: string) =>
+  crypto.subtle.importKey("raw", fromBase64(key), ECDH, false, []);
+const importSigningPublic = (key: string) =>
+  crypto.subtle.importKey("raw", fromBase64(key), ECDSA, false, ["verify"]);
+
+/** Anahtar kimliğinin tuttuğunu ve açık anahtarların geçerli eğri noktaları olduğunu denetler. */
+export async function isValidBundle(bundle: PublicBundle) {
+  try {
+    await importEncryptionPublic(bundle.encryptionKey);
+    await importSigningPublic(bundle.signingKey);
+    return (await computeKeyId(bundle.userId, bundle.encryptionKey, bundle.signingKey)) === bundle.keyId;
+  } catch {
+    return false;
+  }
+}
+
+async function deriveAesKey(secret: Bytes, salt: Bytes, info: string) {
+  const material = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt, info: utf8(info) },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+const backupAad = (userId: string, keyId: string) => utf8(JSON.stringify([BACKUP_INFO, userId, keyId]));
+
+async function importPrivateKeys(jwk: { encryption: JsonWebKey; signing: JsonWebKey }) {
+  const [encryptionPrivate, signingPrivate] = await Promise.all([
+    crypto.subtle.importKey("jwk", jwk.encryption, ECDH, false, ["deriveBits"]),
+    crypto.subtle.importKey("jwk", jwk.signing, ECDSA, false, ["sign"]),
+  ]);
+  return { encryptionPrivate, signingPrivate };
+}
+
+type PrivateJwk = { encryption: JsonWebKey; signing: JsonWebKey };
+
+async function deriveBackupKey(password: string, salt: Bytes, iterations: number) {
+  const material = await crypto.subtle.importKey("raw", utf8(password.normalize("NFC")), "PBKDF2", false, [
+    "deriveKey",
+  ]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+async function sealBackup(jwk: PrivateJwk, userId: string, keyId: string, password: string): Promise<KeyBackup> {
+  const salt = randomBytes(32);
+  const iv = randomBytes(12);
+  const backupKey = await deriveBackupKey(password, salt, PBKDF2_ITERATIONS);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: backupAad(userId, keyId) },
+    backupKey,
+    utf8(JSON.stringify(jwk)),
+  );
+  return {
+    v: BACKUP_VERSION,
+    iterations: PBKDF2_ITERATIONS,
+    salt: toBase64(salt),
+    iv: toBase64(iv),
+    ciphertext: toBase64(ciphertext),
+  };
+}
+
+/** Şifre yanlışsa null döner. */
+async function openBackup(bundle: PublicBundle, backup: KeyBackup, password: string): Promise<PrivateJwk | null> {
+  if (backup.v !== BACKUP_VERSION || !backup.iterations) return null;
+  try {
+    const backupKey = await deriveBackupKey(password, fromBase64(backup.salt), backup.iterations);
+    const plaintext = await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: fromBase64(backup.iv),
+        additionalData: backupAad(bundle.userId, bundle.keyId),
+      },
+      backupKey,
+      fromBase64(backup.ciphertext),
+    );
+    return JSON.parse(decoder.decode(plaintext)) as PrivateJwk;
+  } catch {
+    return null;
+  }
+}
+
+/** Yeni kimlik üretir. Özel anahtarlar yalnızca yedeği şifrelemek için bir an bellekte açık durur. */
+export async function createIdentity(userId: string, password: string) {
+  const encryption = await crypto.subtle.generateKey(ECDH, true, ["deriveBits"]);
+  const signing = await crypto.subtle.generateKey(ECDSA, true, ["sign", "verify"]);
+  const encryptionKey = toBase64(await crypto.subtle.exportKey("raw", encryption.publicKey));
+  const signingKey = toBase64(await crypto.subtle.exportKey("raw", signing.publicKey));
+  const keyId = await computeKeyId(userId, encryptionKey, signingKey);
+
+  const jwk: PrivateJwk = {
+    encryption: await crypto.subtle.exportKey("jwk", encryption.privateKey),
+    signing: await crypto.subtle.exportKey("jwk", signing.privateKey),
+  };
+  const identity: Identity = {
+    userId,
+    keyId,
+    encryptionKey,
+    signingKey,
+    ...(await importPrivateKeys(jwk)),
+  };
+  return { identity, backup: await sealBackup(jwk, userId, keyId, password) };
+}
+
+/** Hesap şifresiyle yedeği açar. Şifre yanlışsa veya yedek açık anahtarlarla uyuşmuyorsa null döner. */
+export async function restoreIdentity(
+  bundle: PublicBundle,
+  backup: KeyBackup,
+  password: string,
+): Promise<Identity | null> {
+  if (!(await isValidBundle(bundle))) return null;
+  const jwk = await openBackup(bundle, backup, password);
+  if (!jwk) return null;
+  try {
+    // Sunucu başkasının yedeğini vermiş olmasın: özel anahtarın açık yarısı yayımlananla aynı olmalı.
+    const publicOf = async (key: JsonWebKey, algorithm: typeof ECDH | typeof ECDSA, usages: KeyUsage[]) => {
+      const { d: _private, key_ops: _ops, ...publicJwk } = key;
+      const imported = await crypto.subtle.importKey("jwk", publicJwk, algorithm, true, usages);
+      return toBase64(await crypto.subtle.exportKey("raw", imported));
+    };
+    if (
+      (await publicOf(jwk.encryption, ECDH, [])) !== bundle.encryptionKey ||
+      (await publicOf(jwk.signing, ECDSA, ["verify"])) !== bundle.signingKey
+    ) {
+      return null;
+    }
+    return {
+      userId: bundle.userId,
+      keyId: bundle.keyId,
+      encryptionKey: bundle.encryptionKey,
+      signingKey: bundle.signingKey,
+      ...(await importPrivateKeys(jwk)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Şifre değişince yedek yeni şifreyle yeniden şifrelenir. Mevcut şifre yanlışsa null döner. */
+export async function resealBackup(
+  bundle: PublicBundle,
+  backup: KeyBackup,
+  currentPassword: string,
+  newPassword: string,
+) {
+  const jwk = await openBackup(bundle, backup, currentPassword);
+  return jwk && sealBackup(jwk, bundle.userId, bundle.keyId, newPassword);
+}
+
+export type MessageContext = { conversationId: string; senderId: string; clientId: string };
+
+const contentAad = (version: MessageEnvelope["v"], context: MessageContext, senderKeyId: string) =>
+  utf8(JSON.stringify([version, context.conversationId, context.senderId, context.clientId, senderKeyId]));
+
+const wrapInfo = (userId: string, keyId: string) => JSON.stringify([WRAP_INFO, userId, keyId]);
+
+/** Alanların sırası ve kapsamı sabittir; alıcı listesi de imzaya dahildir. */
+function signedBytes(context: MessageContext, envelope: Omit<MessageEnvelope, "signature">) {
+  return utf8(
+    JSON.stringify([
+      envelope.v,
+      context.conversationId,
+      context.senderId,
+      context.clientId,
+      envelope.senderKeyId,
+      envelope.ephemeralKey,
+      envelope.iv,
+      envelope.ciphertext,
+      envelope.recipients.map((r) => [r.userId, r.keyId, r.iv, r.wrappedKey]),
+    ]),
+  );
+}
+
+export async function encryptMessage(
+  plaintext: string,
+  context: MessageContext,
+  sender: Identity,
+  recipients: PublicBundle[],
+  version: MessageEnvelope["v"] = VERSION,
+): Promise<MessageEnvelope> {
+  const aad = contentAad(version, context, sender.keyId);
+  const contentKeyBytes = randomBytes(32);
+  const contentKey = await crypto.subtle.importKey("raw", contentKeyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = randomBytes(12);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: aad },
+    contentKey,
+    utf8(plaintext),
+  );
+
+  const ephemeral = await crypto.subtle.generateKey(ECDH, false, ["deriveBits"]);
+  const ephemeralRaw = new Uint8Array(await crypto.subtle.exportKey("raw", ephemeral.publicKey));
+
+  const wrapped = await Promise.all(
+    recipients.map(async (recipient) => {
+      const shared = await crypto.subtle.deriveBits(
+        { name: "ECDH", public: await importEncryptionPublic(recipient.encryptionKey) },
+        ephemeral.privateKey,
+        256,
+      );
+      const wrapKey = await deriveAesKey(
+        new Uint8Array(shared),
+        ephemeralRaw,
+        wrapInfo(recipient.userId, recipient.keyId),
+      );
+      const wrapIv = randomBytes(12);
+      const wrappedKey = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: wrapIv, additionalData: aad },
+        wrapKey,
+        contentKeyBytes,
+      );
+      return {
+        userId: recipient.userId,
+        keyId: recipient.keyId,
+        iv: toBase64(wrapIv),
+        wrappedKey: toBase64(wrappedKey),
+      };
+    }),
+  );
+
+  const unsigned = {
+    v: version,
+    senderKeyId: sender.keyId,
+    ephemeralKey: toBase64(ephemeralRaw),
+    iv: toBase64(iv),
+    ciphertext: toBase64(ciphertext),
+    recipients: wrapped,
+  } as const;
+  const signature = await crypto.subtle.sign(
+    ECDSA_SIGN,
+    sender.signingPrivate,
+    signedBytes(context, unsigned),
+  );
+  return { ...unsigned, signature: toBase64(signature) };
+}
+
+/** İmzayı doğrulamadan hiçbir şey çözmez. Başarısız olursa hata fırlatır. */
+export async function decryptMessage(
+  envelope: MessageEnvelope,
+  context: MessageContext,
+  me: Identity,
+  senderSigningKey: string,
+): Promise<string> {
+  if (envelope.v !== 1 && envelope.v !== 2) throw new Error("Desteklenmeyen zarf sürümü.");
+  const { signature, ...unsigned } = envelope;
+  const valid = await crypto.subtle.verify(
+    ECDSA_SIGN,
+    await importSigningPublic(senderSigningKey),
+    fromBase64(signature),
+    signedBytes(context, unsigned),
+  );
+  if (!valid) throw new Error("İmza geçersiz.");
+
+  const entry = envelope.recipients.find((r) => r.userId === me.userId && r.keyId === me.keyId);
+  if (!entry) throw new Error("Mesaj bu anahtar için şifrelenmemiş.");
+
+  const aad = contentAad(envelope.v, context, envelope.senderKeyId);
+  const ephemeralRaw = fromBase64(envelope.ephemeralKey);
+  const shared = await crypto.subtle.deriveBits(
+    { name: "ECDH", public: await importEncryptionPublic(envelope.ephemeralKey) },
+    me.encryptionPrivate,
+    256,
+  );
+  const wrapKey = await deriveAesKey(new Uint8Array(shared), ephemeralRaw, wrapInfo(me.userId, me.keyId));
+  const contentKeyBytes = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: fromBase64(entry.iv), additionalData: aad },
+    wrapKey,
+    fromBase64(entry.wrappedKey),
+  );
+  const contentKey = await crypto.subtle.importKey("raw", contentKeyBytes, "AES-GCM", false, ["decrypt"]);
+  const plaintext = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: fromBase64(envelope.iv), additionalData: aad },
+    contentKey,
+    fromBase64(envelope.ciphertext),
+  );
+  return decoder.decode(plaintext);
+}
+
+/**
+ * Dosyayı kendine özel rastgele anahtarla şifreler. Anahtar imzalı mesajın içinde taşındığı için
+ * sunucu dosyayı değiştiremez veya başka bir dosyayla takas edemez: GCM etiketi tutmaz.
+ */
+export async function encryptAttachment(plaintext: ArrayBuffer) {
+  const keyBytes = randomBytes(32);
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = randomBytes(12);
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
+  return { ciphertext, key: toBase64(keyBytes), iv: toBase64(iv) };
+}
+
+export async function decryptAttachment(ciphertext: ArrayBuffer, key: string, iv: string) {
+  const imported = await crypto.subtle.importKey("raw", fromBase64(key), "AES-GCM", false, ["decrypt"]);
+  return crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(iv) }, imported, ciphertext);
+}
+
+/**
+ * İki kişinin de aynı gördüğü 60 haneli numara. Farklı bir kanaldan karşılaştırılınca aradaki
+ * sunucunun anahtar değiştirmediği kanıtlanır.
+ */
+export async function safetyNumber(
+  a: { userId: string; keyId: string },
+  b: { userId: string; keyId: string },
+) {
+  const parties = [a, b]
+    .map((party) => [party.userId, party.keyId])
+    .sort(([x], [y]) => (x < y ? -1 : 1));
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-512", utf8(JSON.stringify([SAFETY_LABEL, parties]))),
+  );
+  const groups: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const value = (digest[i * 3] << 16) | (digest[i * 3 + 1] << 8) | digest[i * 3 + 2];
+    groups.push(String(value % 100_000).padStart(5, "0"));
+  }
+  return groups.join(" ");
+}
