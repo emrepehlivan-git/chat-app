@@ -6,6 +6,7 @@ import type {
   MessagePage,
   MessageRef,
   PublicUser,
+  ReactionEvent,
 } from "./types";
 
 export const queryKeys = {
@@ -15,6 +16,9 @@ export const queryKeys = {
   memberKeys: (conversationId?: string) =>
     (conversationId === undefined ? ["member-keys"] : ["member-keys", conversationId]) as readonly string[],
   users: (q: string) => ["users", q] as const,
+  blocks: ["blocks"] as const,
+  sessions: ["sessions"] as const,
+  pushConfig: ["push-config"] as const,
   usernameAvailable: (username?: string) =>
     (username === undefined ? ["username-available"] : ["username-available", username]) as readonly string[],
 };
@@ -95,8 +99,41 @@ const toTombstone = (message: ChatMessage): ChatMessage => ({
   body: "",
   forwarded: false,
   attachments: [],
+  replyTo: null,
+  edited: false,
+  reactions: [],
   security: "deleted",
 });
+
+/** Düzenlenen mesajın yeni sürümü eskisinin yerine geçer; liste önizlemesi de güncellenir. */
+export function applyMessageEdited(client: QueryClient, message: ChatMessage) {
+  updateMessagePages(client, message.conversationId, (messages) =>
+    messages.map((m) => (m.id === message.id ? message : m)),
+  );
+  client.setQueryData<ConversationSummary[]>(queryKeys.conversations, (list) =>
+    list?.map((c) => (c.lastMessage?.id === message.id ? { ...c, lastMessage: message } : c)),
+  );
+}
+
+export function applyReaction(client: QueryClient, { conversationId, messageId, userId, emoji }: ReactionEvent) {
+  updateMessagePages(client, conversationId, (messages) =>
+    messages.map((m) => {
+      if (m.id !== messageId) return m;
+      const others = m.reactions.filter((r) => r.userId !== userId);
+      return { ...m, reactions: emoji ? [...others, { userId, emoji }] : others };
+    }),
+  );
+}
+
+/** Gruptan çıkarıldı veya ayrıldı: sohbet ve mesajları bu cihazdan da kalkar. */
+export function applyConversationRemoved(client: QueryClient, conversationId: string) {
+  client.removeQueries({ queryKey: queryKeys.messages(conversationId) });
+  client.removeQueries({ queryKey: queryKeys.memberKeys(conversationId) });
+  client.setQueryData<ConversationSummary[]>(queryKeys.conversations, (list) =>
+    list?.filter((c) => c.id !== conversationId),
+  );
+  void refetchIfInFlight(client, queryKeys.conversations);
+}
 
 /** Herkesten silinen mesajın içeriği bellekten de kalkar, satırı "silindi" olarak kalır. */
 export function applyMessageDeleted(client: QueryClient, { conversationId, messageId }: MessageRef) {

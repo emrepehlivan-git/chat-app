@@ -15,13 +15,21 @@ export const ATTACHMENT_NAME_MAX = 200;
 export const FORWARD_TARGET_MAX = 5;
 export const DELETE_FOR_EVERYONE_WINDOW_MS = 48 * 60 * 60 * 1000;
 export const SOCKET_MAX_BYTES = 128 * 1024;
+/** Mesaj gönderildikten sonra bu süre içinde düzenlenebilir. */
+export const EDIT_WINDOW_MS = 15 * 60 * 1000;
+export const REPLY_PREVIEW_MAX = 200;
+export const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as const;
+export const REPORT_EVIDENCE_MAX = 10;
 
-const GROUP_MEMBER_MAX = 100;
+/** Kurucu dahil bir grubun en fazla üye sayısı. */
+export const GROUP_MEMBER_MAX = 100;
 // İçerik JSON'dur: 4000 karakterlik metnin en kötü kaçışlı hâli ve 10 ekin bilgileri base64 ile buraya sığar.
 export const CIPHERTEXT_MAX = 48_000;
 
 const base64 = (max: number) =>
   z.string().min(1).max(max).regex(/^[A-Za-z0-9+/]+={0,2}$/);
+const base64Url = (max: number) =>
+  z.string().min(1).max(max).regex(/^[A-Za-z0-9_-]+={0,2}$/);
 const keyIdSchema = base64(64);
 const publicKeySchema = base64(100);
 
@@ -87,9 +95,50 @@ export const createConversationSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("group"),
     name: z.string().trim().min(1, "Grup adını yazın.").max(64, "Grup adı en fazla 64 karakter olabilir."),
-    memberIds: z.array(z.uuid()).min(2, "Grup için en az iki kişi seçin.").max(GROUP_MEMBER_MAX),
+    memberIds: z.array(z.uuid()).min(2, "Grup için en az iki kişi seçin.").max(GROUP_MEMBER_MAX - 1),
   }),
 ]);
+
+export const groupNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Grup adını yazın.")
+  .max(64, "Grup adı en fazla 64 karakter olabilir.");
+
+export const renameGroupSchema = z.object({ name: groupNameSchema });
+
+export const addMembersSchema = z.object({
+  userIds: z.array(z.uuid()).min(1, "En az bir kişi seçin.").max(GROUP_MEMBER_MAX - 1),
+});
+
+export const memberRoleSchema = z.object({ role: z.enum(["admin", "member"]) });
+
+export const reportSchema = z.object({
+  userId: z.uuid(),
+  conversationId: z.uuid().optional(),
+  reason: z.enum(["spam", "harassment", "inappropriate", "impersonation", "other"]),
+  note: z.string().trim().max(1000).optional(),
+  /** Şikâyet eden kendi cihazında çözdüğü son mesajları isteğe bağlı olarak ekler. */
+  evidence: z
+    .array(
+      z.object({
+        messageId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        senderId: z.uuid(),
+        text: z.string().max(MESSAGE_MAX_LENGTH),
+        createdAt: z.iso.datetime({ offset: true }),
+      }),
+    )
+    .max(REPORT_EVIDENCE_MAX)
+    .optional(),
+  block: z.boolean().default(false),
+});
+
+export const deleteAccountSchema = z.object({ password: z.string().min(1).max(128) });
+
+export const pushSubscriptionSchema = z.object({
+  endpoint: z.url().max(2000).refine((url) => url.startsWith("https://"), "Geçersiz adres."),
+  keys: z.object({ p256dh: base64Url(200), auth: base64Url(100) }),
+});
 
 export const envelopeSchema = z.object({
   v: z.union([z.literal(1), z.literal(2)]),
@@ -118,6 +167,16 @@ export const sendMessageSchema = z.object({
   attachmentIds: z.array(z.uuid()).max(ATTACHMENTS_PER_MESSAGE).default([]),
 });
 
+export const editMessageSchema = z.object({
+  messageId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  envelope: envelopeSchema,
+});
+
+export const reactSchema = z.object({
+  messageId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  emoji: z.enum(REACTIONS).nullable(),
+});
+
 export const deleteMessageSchema = z.object({
   messageId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   scope: z.enum(["me", "everyone"]),
@@ -140,6 +199,14 @@ export const messageContentSchema = z
     text: z.string().max(MESSAGE_MAX_LENGTH),
     forwarded: z.boolean(),
     attachments: z.array(attachmentSchema).max(ATTACHMENTS_PER_MESSAGE),
+    replyTo: z
+      .object({
+        id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        senderId: z.uuid(),
+        preview: z.string().max(REPLY_PREVIEW_MAX),
+      })
+      .optional(),
+    edited: z.boolean().optional(),
   })
   .refine((content) => content.text.length > 0 || content.attachments.length > 0);
 

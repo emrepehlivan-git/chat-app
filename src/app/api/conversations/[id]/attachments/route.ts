@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, jsonError, unauthorized } from "@/lib/auth";
+import { logger } from "@/lib/logger";
 import { hitLimit } from "@/lib/rate-limit";
 import { ATTACHMENT_MAX_BYTES, ATTACHMENT_TAG_BYTES } from "@/lib/validation";
 import { storeAttachment, unlinkedQuotaExceeded, UploadTooLargeError } from "@/server/attachment-store";
@@ -39,7 +40,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   } catch (error) {
     if (error instanceof UploadTooLargeError) return jsonError(TOO_LARGE, 413);
     if (error instanceof RangeError) return jsonError("Dosya geçersiz.", 400);
-    console.error("Dosya yüklenemedi:", error);
+    logger.error("Dosya yüklenemedi", { err: error, userId: me.id });
     return jsonError("Dosya yüklenemedi.", 500);
   }
 }

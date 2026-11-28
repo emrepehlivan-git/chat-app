@@ -1,13 +1,14 @@
 "use client";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { LogOut, Search, SquarePen } from "lucide-react";
+import { LogOut, Search, Settings, SquarePen } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { signOut } from "@/lib/auth-client";
 import { queryKeys } from "@/lib/chat-cache";
 import { closeSession, fetchConversations } from "@/lib/e2e/session";
 import { conversationTitle, formatListTime, messagePreview, otherMember } from "@/lib/format";
+import { dropPushSubscription } from "@/lib/notifications";
 import { conversationMatches } from "@/lib/search";
 import type { ConversationSummary } from "@/lib/types";
 import { useChatStore } from "@/stores/chat-store";
@@ -20,6 +21,7 @@ export function Sidebar({ activeId }: { activeId?: string }) {
   const connection = useChatStore((s) => s.connection);
   const setNewChatOpen = useChatStore((s) => s.setNewChatOpen);
   const setProfileOpen = useChatStore((s) => s.setProfileOpen);
+  const setSettingsOpen = useChatStore((s) => s.setSettingsOpen);
   const [search, setSearch] = useState("");
   const term = search.trim().normalize("NFC");
 
@@ -35,6 +37,8 @@ export function Sidebar({ activeId }: { activeId?: string }) {
 
   const logout = useMutation({
     mutationFn: async () => {
+      // Oturum kapanmadan: sunucudaki abonelik bu oturuma bağlı, tarayıcıdaki de bu cihazda kalmasın.
+      await dropPushSubscription();
       await signOut();
       await closeSession(me.id);
     },
@@ -120,6 +124,14 @@ export function Sidebar({ activeId }: { activeId?: string }) {
             <span className="truncate">{me.displayName}</span>
             <span className="muted small truncate">@{me.username}</span>
           </span>
+        </button>
+        <button
+          className="icon-btn"
+          aria-label="Ayarlar"
+          title="Ayarlar"
+          onClick={() => setSettingsOpen(true)}
+        >
+          <Settings size={20} aria-hidden="true" />
         </button>
         <button
           className="icon-btn"

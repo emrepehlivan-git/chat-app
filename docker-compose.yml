@@ -29,6 +29,12 @@ services:
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
       # HTTPS arkasında true yapın.
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # Ters vekil arkasında true yapın; hız sınırları gerçek istemci IP'sini kullansın.
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       # Şifreli ek dosyalar. Silinirse dosyalar geri gelmez.
       - uploads:/app/data

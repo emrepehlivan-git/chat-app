@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { attachments } from "@/db/schema";
+import { logger } from "@/lib/logger";
 
 /** Sunucu yalnızca şifreli baytları görür; dosya adı diskte de rastgele kimliktir. */
 const UNLINKED_TTL_MS = 24 * 60 * 60 * 1000;
@@ -71,9 +72,9 @@ export async function storeAttachment(input: {
 
 export async function removeAttachmentFiles(ids: string[]) {
   const results = await Promise.allSettled(ids.map((id) => rm(attachmentPath(id), { force: true })));
-  for (const result of results) {
-    if (result.status === "rejected") console.error("Ek dosya silinemedi:", result.reason);
-  }
+  results.forEach((result, index) => {
+    if (result.status === "rejected") logger.error("Ek dosya silinemedi", { err: result.reason, attachmentId: ids[index] });
+  });
 }
 
 export async function purgeOrphanAttachments() {
@@ -90,4 +91,5 @@ export async function purgeOrphanAttachments() {
     .where(and(inArray(attachments.id, ids), isNull(attachments.messageId)))
     .returning({ id: attachments.id });
   await removeAttachmentFiles(removed.map((r) => r.id));
+  if (removed.length > 0) logger.info("Sahipsiz ekler temizlendi", { count: removed.length });
 }

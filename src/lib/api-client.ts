@@ -1,8 +1,11 @@
 import type {
   KeyBackup,
   KeyBundle,
+  MemberRole,
   OwnKeyRecord,
   PublicUser,
+  ReportReason,
+  SessionInfo,
   WireConversationSummary,
   WireMessagePage,
 } from "./types";
@@ -37,6 +40,9 @@ const post = <T>(url: string, body?: unknown) =>
 
 const patch = <T>(url: string, body: unknown) =>
   request<T>(url, { method: "PATCH", body: JSON.stringify(body) });
+
+const del = <T>(url: string, body?: unknown) =>
+  request<T>(url, { method: "DELETE", body: body === undefined ? undefined : JSON.stringify(body) });
 
 /** fetch yükleme ilerlemesi vermez; büyük dosyalarda kullanıcı ilerlemeyi görmeli. */
 function uploadBytes(url: string, body: ArrayBuffer, onProgress: (fraction: number) => void) {
@@ -103,4 +109,35 @@ export const api = {
   createDirect: (userId: string) => post<{ id: string }>("/api/conversations", { type: "direct", userId }),
   createGroup: (name: string, memberIds: string[]) =>
     post<{ id: string }>("/api/conversations", { type: "group", name, memberIds }),
+
+  renameGroup: (conversationId: string, name: string) =>
+    patch<{ ok: true }>(`/api/conversations/${conversationId}`, { name }),
+  addMembers: (conversationId: string, userIds: string[]) =>
+    post<{ added: string[] }>(`/api/conversations/${conversationId}/members`, { userIds }),
+  /** Kişi kendi kimliğini verirse gruptan ayrılır. */
+  removeMember: (conversationId: string, userId: string) =>
+    del<{ ok: true }>(`/api/conversations/${conversationId}/members/${userId}`),
+  setMemberRole: (conversationId: string, userId: string, role: MemberRole) =>
+    patch<{ ok: true }>(`/api/conversations/${conversationId}/members/${userId}`, { role }),
+
+  blocks: () => request<{ users: PublicUser[] }>("/api/blocks").then((r) => r.users),
+  block: (userId: string) => post<{ ok: true }>("/api/blocks", { userId }),
+  unblock: (userId: string) => del<{ ok: true }>(`/api/blocks/${userId}`),
+  report: (body: {
+    userId: string;
+    conversationId?: string;
+    reason: ReportReason;
+    note?: string;
+    evidence?: { messageId: number; senderId: string; text: string; createdAt: string }[];
+    block: boolean;
+  }) => post<{ ok: true }>("/api/reports", body),
+
+  sessions: () => request<{ sessions: SessionInfo[] }>("/api/sessions").then((r) => r.sessions),
+  revokeSession: (id: string) => del<{ ok: true }>(`/api/sessions/${id}`),
+  revokeOtherSessions: () => del<{ revoked: number }>("/api/sessions"),
+  deleteAccount: (password: string) => del<{ ok: true }>("/api/users/me", { password }),
+
+  pushConfig: () => request<{ enabled: boolean; publicKey: string | null }>("/api/push"),
+  pushSubscribe: (subscription: PushSubscriptionJSON) => post<{ ok: true }>("/api/push", subscription),
+  pushUnsubscribe: (endpoint: string) => del<{ ok: true }>("/api/push", { endpoint }),
 };

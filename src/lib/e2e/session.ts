@@ -108,6 +108,9 @@ async function decryptBatch(wires: WireMessage[]): Promise<ChatMessage[]> {
         createdAt: wire.createdAt,
         forwarded: false,
         attachments: [],
+        replyTo: null,
+        edited: false,
+        reactions: wire.reactions ?? [],
       };
       if (wire.deletedAt) return { ...base, body: "", security: "deleted" };
       if (!wire.envelope) return { ...base, body: wire.body ?? "", security: "legacy" };
@@ -128,8 +131,16 @@ async function decryptBatch(wires: WireMessage[]): Promise<ChatMessage[]> {
           me,
           signingKey,
         );
-        const { text, forwarded, attachments } = decodeContent(wire.envelope.v, plaintext);
-        return { ...base, body: text, forwarded, attachments, security: "encrypted" };
+        const { text, forwarded, attachments, replyTo, edited } = decodeContent(wire.envelope.v, plaintext);
+        return {
+          ...base,
+          body: text,
+          forwarded,
+          attachments,
+          replyTo: replyTo ?? null,
+          edited: Boolean(edited),
+          security: "encrypted",
+        };
       } catch {
         return { ...base, body: "", security: "failed" };
       }

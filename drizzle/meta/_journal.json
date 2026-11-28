@@ -36,6 +36,13 @@
       "when": 1794730156646,
       "tag": "0004_conversation_clear",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795877926015,
+      "tag": "0005_groups_blocks_reactions",
+      "breakpoints": true
     }
   ]
 }

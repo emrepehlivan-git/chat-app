@@ -1,14 +1,17 @@
 "use client";
 
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { useParams } from "next/navigation";
-import { createContext, useContext } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { createContext, useContext, useEffect } from "react";
 import { useChatSocket } from "@/hooks/use-chat-socket";
 import { queryKeys } from "@/lib/chat-cache";
+import { fetchConversations } from "@/lib/e2e/session";
+import { OPEN_CONVERSATION_EVENT } from "@/lib/notifications";
 import type { PublicUser } from "@/lib/types";
 import { E2EGate } from "./e2e-gate";
 import { NewChatDialog } from "./new-chat-dialog";
 import { ProfileDialog } from "./profile-dialog";
+import { SettingsDialog } from "./settings-dialog";
 import { Sidebar } from "./sidebar";
 
 const MeContext = createContext<PublicUser | null>(null);
@@ -39,7 +42,19 @@ export function ChatShell({ me: initialMe, children }: { me: PublicUser; childre
 /** Şifreleme anahtarı açıldıktan sonra yüklenir; socket ve sorgular çözülemeyen veri görmez. */
 function ChatApp({ myId, children }: { myId: string; children: React.ReactNode }) {
   useChatSocket(myId);
+  useUnreadTitle();
   const params = useParams<{ id?: string }>();
+  const router = useRouter();
+
+  // Bildirime tıklanınca ilgili sohbet açılsın.
+  useEffect(() => {
+    const open = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (typeof id === "string") router.push(`/chat/${id}`);
+    };
+    window.addEventListener(OPEN_CONVERSATION_EVENT, open);
+    return () => window.removeEventListener(OPEN_CONVERSATION_EVENT, open);
+  }, [router]);
 
   return (
     <>
@@ -49,6 +64,21 @@ function ChatApp({ myId, children }: { myId: string; children: React.ReactNode }
       </div>
       <NewChatDialog />
       <ProfileDialog />
+      <SettingsDialog />
     </>
   );
+}
+
+const BASE_TITLE = "Sohbet";
+
+/** Sekme başlığında okunmamış mesaj sayısı: "(3) Sohbet". */
+function useUnreadTitle() {
+  const { data } = useQuery({ queryKey: queryKeys.conversations, queryFn: fetchConversations });
+  const unread = data?.reduce((sum, c) => sum + c.unreadCount, 0) ?? 0;
+  useEffect(() => {
+    document.title = unread > 0 ? `(${unread > 99 ? "99+" : unread}) ${BASE_TITLE}` : BASE_TITLE;
+    return () => {
+      document.title = BASE_TITLE;
+    };
+  }, [unread]);
 }

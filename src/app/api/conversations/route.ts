@@ -3,8 +3,10 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { getCurrentUser, jsonError, unauthorized } from "@/lib/auth";
+import { hitLimit } from "@/lib/rate-limit";
 import { createConversationSchema } from "@/lib/validation";
 import {
+  blockedAmong,
   createDirectConversation,
   createGroupConversation,
   listConversations,
@@ -22,6 +24,10 @@ export async function POST(request: Request) {
   const me = await getCurrentUser();
   if (!me) return unauthorized();
 
+  if (hitLimit(`create-conversation:${me.id}`, 20, 10 * 60 * 1000)) {
+    return jsonError("Çok fazla sohbet başlattınız. Biraz sonra tekrar deneyin.", 429);
+  }
+
   const parsed = createConversationSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return jsonError(parsed.error.issues[0]?.message ?? "Bilgiler geçersiz.", 400);
@@ -35,10 +41,18 @@ export async function POST(request: Request) {
   const found = await db.select({ id: users.id }).from(users).where(inArray(users.id, others));
   if (found.length !== others.length) return jsonError("Seçilen kişilerden biri bulunamadı.", 400);
 
+  // Engel hangi yönde olursa olsun yeni sohbet açılmaz, gruba da eklenmez. Mevcut birebir sohbet
+  // yine açılabilir (geçmiş görünsün), ama gönderim socket tarafında reddedilir.
+  const blocked = await blockedAmong(me.id, others);
+
   let id: string;
   let notify: string[] = [];
+  if (input.type === "group" && blocked.size > 0) {
+    return jsonError("Seçilen kişilerden biri gruba eklenemiyor.", 403);
+  }
   if (input.type === "direct") {
-    const result = await createDirectConversation(me.id, others[0]);
+    const result = await createDirectConversation(me.id, others[0], blocked.size === 0);
+    if (!result) return jsonError("Bu kişiyle sohbet başlatılamıyor.", 403);
     id = result.id;
     if (result.created) {
       notify = [me.id, others[0]];

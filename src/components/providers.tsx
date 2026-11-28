@@ -1,7 +1,8 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { reportClientError } from "@/lib/report-error";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(
@@ -19,5 +20,17 @@ export function Providers({ children }: { children: React.ReactNode }) {
         },
       }),
   );
+  // React sınırının dışında kalan hatalar (olay işleyicileri, promise'ler) da günlüğe düşsün.
+  useEffect(() => {
+    const onError = (event: ErrorEvent) => reportClientError(event.error ?? event.message);
+    const onRejection = (event: PromiseRejectionEvent) => reportClientError(event.reason);
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+    };
+  }, []);
+
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }

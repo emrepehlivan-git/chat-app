@@ -1,18 +1,34 @@
 "use client";
 
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowLeft, Ban, Eraser, Forward, Lock, LockKeyhole, Search, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  Ban,
+  Eraser,
+  Flag,
+  Forward,
+  Info,
+  Lock,
+  LockKeyhole,
+  LogOut,
+  Search,
+  ShieldCheck,
+  Trash2,
+  UserX,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useMessageSearch } from "@/hooks/use-message-search";
 import { useSendMessage } from "@/hooks/use-send-message";
-import { queryKeys } from "@/lib/chat-cache";
+import { api } from "@/lib/api-client";
+import { applyConversationRemoved, applyReaction, queryKeys } from "@/lib/chat-cache";
 import { dismissKeyNotice, fetchConversations, fetchMessages, loadMemberKeys } from "@/lib/e2e/session";
-import { conversationTitle, formatDay, formatTime, isSameDay, otherMember } from "@/lib/format";
+import { conversationTitle, formatDay, formatTime, isSameDay, messagePreview, otherMember } from "@/lib/format";
 import { getSocket } from "@/lib/socket-client";
-import type { ChatMessage, ConversationSummary } from "@/lib/types";
-import { MESSAGE_PAGE_MAX, SEARCH_SCAN_LIMIT } from "@/lib/validation";
+import type { ChatMessage, ConversationSummary, PublicUser, Reaction, ReplyRef } from "@/lib/types";
+import { EDIT_WINDOW_MS, MESSAGE_PAGE_MAX, REPLY_PREVIEW_MAX, SEARCH_SCAN_LIMIT } from "@/lib/validation";
 import { type PendingMessage, useChatStore } from "@/stores/chat-store";
 import { Avatar } from "./avatar";
 import { useMe } from "./chat-shell";
@@ -22,6 +38,9 @@ import { ForwardDialog } from "./forward-dialog";
 import { Highlight } from "./highlight";
 import { ActionMenu, MessageMenu } from "./action-menu";
 import { ClearConversationDialog, type ClearMode } from "./clear-conversation-dialog";
+import { type ConfirmRequest, ConfirmDialog } from "./confirm-dialog";
+import { GroupInfoDialog } from "./group-info-dialog";
+import { ReportDialog, type ReportTarget } from "./report-dialog";
 import { AttachmentChip, MessageAttachments } from "./message-attachments";
 import { MessageSearchBar } from "./message-search-bar";
 import { SecurityDialog } from "./security-dialog";
@@ -29,6 +48,23 @@ import { SecurityDialog } from "./security-dialog";
 const EMPTY_PENDING: PendingMessage[] = [];
 const EMPTY_TYPING: string[] = [];
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
+const ACK_TIMEOUT_MS = 10_000;
+
+const replyRefFor = (message: ChatMessage): ReplyRef => ({
+  id: message.id,
+  senderId: message.senderId,
+  preview: messagePreview(message).slice(0, REPLY_PREVIEW_MAX),
+});
+
+function canEdit(message: ChatMessage, myId: string) {
+  return (
+    message.senderId === myId &&
+    message.security === "encrypted" &&
+    !message.forwarded &&
+    Boolean(message.body) &&
+    Date.now() - new Date(message.createdAt).getTime() < EDIT_WINDOW_MS
+  );
+}
 
 export function ConversationView({ conversationId }: { conversationId: string }) {
   const me = useMe();
@@ -71,8 +107,18 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
   const online = useChatStore((s) => (other ? s.onlineUserIds.has(other.id) : false));
   const pending = useChatStore((s) => s.pending[conversationId] ?? EMPTY_PENDING);
   const typingIds = useChatStore((s) => s.typing[conversationId] ?? EMPTY_TYPING);
-  const { send, forward, retry, discard } = useSendMessage(myId);
+  const { send, forward, retry, discard, edit } = useSendMessage(myId);
   const addDraftFiles = useChatStore((s) => s.addDraftFiles);
+  const startReply = useChatStore((s) => s.startReply);
+  const startEdit = useChatStore((s) => s.startEdit);
+  const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [reactionError, setReactionError] = useState<string | null>(null);
+
+  const blocks = useQuery({ queryKey: queryKeys.blocks, queryFn: api.blocks });
+  const iBlocked = Boolean(other && blocks.data?.some((u) => u.id === other.id));
+  const accountDeleted = conversation.type === "direct" && !other;
   const [forwarding, setForwarding] = useState<ChatMessage | null>(null);
   const [deleting, setDeleting] = useState<ChatMessage | null>(null);
   const [clearing, setClearing] = useState<ClearMode | null>(null);
@@ -164,10 +210,90 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
       ?.scrollIntoView({ block: "center" });
   }, [activeMatchId]);
 
-  const handleSend = (body: string, attachments: File[]) => {
-    void send(conversationId, { body, attachments });
+  const handleSend = (body: string, attachments: File[], replyTo?: ReplyRef) => {
+    void send(conversationId, { body, attachments, replyTo });
     scrollToBottom();
   };
+
+  const react = async (message: ChatMessage, emoji: string | null) => {
+    setReactionError(null);
+    const result = await getSocket()
+      .timeout(ACK_TIMEOUT_MS)
+      .emitWithAck("message:react", { messageId: message.id, emoji })
+      .catch(() => ({ ok: false as const, error: "Bağlantı kurulamadı. Tekrar deneyin." }));
+    if (result.ok) applyReaction(client, { conversationId, messageId: message.id, userId: myId, emoji });
+    else setReactionError(result.error);
+  };
+
+  /** Yanıtlanan mesaj yüklüyse ona kaydırır ve kısa süre vurgular. */
+  const jumpTo = (messageId: number) => {
+    const element = scrollerRef.current?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
+    if (!element) return;
+    element.scrollIntoView({ block: "center", behavior: "smooth" });
+    element.classList.add("msg--flash");
+    setTimeout(() => element.classList.remove("msg--flash"), 1600);
+  };
+
+  const toggleBlock = (user: PublicUser) =>
+    setConfirm(
+      iBlocked
+        ? {
+            title: `${user.displayName} kişisinin engeli kaldırılsın mı?`,
+            body: "Birbirinize yeniden mesaj gönderebilir ve çevrimiçi durumunuzu görebilirsiniz.",
+            action: "Engeli kaldır",
+            onConfirm: async () => {
+              await api.unblock(user.id);
+              await client.invalidateQueries({ queryKey: queryKeys.blocks });
+            },
+          }
+        : {
+            title: `${user.displayName} engellensin mi?`,
+            body: "Engellenen kişi size mesaj gönderemez, sizi gruplara ekleyemez ve çevrimiçi durumunuzu göremez. Engellendiği kendisine bildirilmez.",
+            action: "Engelle",
+            danger: true,
+            onConfirm: async () => {
+              await api.block(user.id);
+              await client.invalidateQueries({ queryKey: queryKeys.blocks });
+            },
+          },
+    );
+
+  const router = useRouter();
+  const leaveGroup = () =>
+    setConfirm({
+      title: "Gruptan ayrılınsın mı?",
+      body: "Grup listenizden kalkar ve yeni mesajları almazsınız. Tekrar katılmak için bir yöneticinin sizi eklemesi gerekir.",
+      action: "Gruptan ayrıl",
+      danger: true,
+      onConfirm: async () => {
+        await api.removeMember(conversationId, myId);
+        router.replace("/chat");
+        applyConversationRemoved(client, conversationId);
+      },
+    });
+
+  const headerItems =
+    conversation.type === "group"
+      ? [
+          { label: "Grup bilgisi", icon: Info, onSelect: () => setGroupInfoOpen(true) },
+          { label: "Sohbeti temizle", icon: Eraser, onSelect: () => setClearing("clear") },
+          { label: "Gruptan ayrıl", icon: LogOut, onSelect: leaveGroup, danger: true },
+        ]
+      : [
+          ...(other
+            ? [
+                { label: iBlocked ? "Engeli kaldır" : "Engelle", icon: UserX, onSelect: () => toggleBlock(other) },
+                {
+                  label: "Şikâyet et",
+                  icon: Flag,
+                  onSelect: () => setReportTarget({ user: other, conversationId }),
+                  danger: true,
+                },
+              ]
+            : []),
+          { label: "Sohbeti temizle", icon: Eraser, onSelect: () => setClearing("clear") },
+          { label: "Sohbeti sil", icon: Trash2, onSelect: () => setClearing("delete"), danger: true },
+        ];
 
   const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
   const onDragOver = (event: DragEvent) => {
@@ -198,7 +324,8 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
     return null;
   }, [messages, myId]);
 
-  const memberName = (id: string) => conversation.members.find((m) => m.id === id)?.displayName ?? "Biri";
+  const memberName = (id: string) =>
+    id === myId ? "Siz" : (conversation.members.find((m) => m.id === id)?.displayName ?? "Eski üye");
   const typingText =
     typingIds.length === 0
       ? ""
@@ -209,9 +336,11 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
   const status =
     conversation.type === "group"
       ? `${conversation.members.length} üye`
-      : online
-        ? "Çevrimiçi"
-        : "Çevrimdışı";
+      : accountDeleted
+        ? "Bu hesap silindi"
+        : online && !iBlocked
+          ? "Çevrimiçi"
+          : "Çevrimdışı";
 
   return (
     <section
@@ -224,11 +353,18 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
         <Link className="icon-btn pane__back" href="/chat" aria-label="Sohbetlere dön">
           <ArrowLeft size={20} aria-hidden="true" />
         </Link>
-        <Avatar name={title} online={online} small />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <h1 className="pane__title truncate">{title}</h1>
-          <p className="muted small truncate">{status}</p>
-        </div>
+        <Avatar name={title} online={online && !iBlocked} small />
+        {conversation.type === "group" ? (
+          <button className="pane__heading pane__heading--button" onClick={() => setGroupInfoOpen(true)}>
+            <h1 className="pane__title truncate">{title}</h1>
+            <p className="muted small truncate">{status} · bilgi için dokunun</p>
+          </button>
+        ) : (
+          <div className="pane__heading">
+            <h1 className="pane__title truncate">{title}</h1>
+            <p className="muted small truncate">{status}</p>
+          </div>
+        )}
         <button
           className="icon-btn"
           aria-label="Şifreleme ve güvenlik numaraları"
@@ -254,10 +390,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
         <ActionMenu
           label="Sohbet seçenekleri"
           buttonClassName={() => "icon-btn"}
-          items={[
-            { label: "Sohbeti temizle", icon: Eraser, onSelect: () => setClearing("clear") },
-            { label: "Sohbeti sil", icon: Trash2, onSelect: () => setClearing("delete"), danger: true },
-          ]}
+          items={headerItems}
         />
       </header>
 
@@ -317,6 +450,12 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
                   activeMatch={message.id === activeMatchId}
                   onForward={() => setForwarding(message)}
                   onDelete={() => setDeleting(message)}
+                  onReply={() => startReply(conversationId, replyRefFor(message))}
+                  onEdit={canEdit(message, myId) ? () => startEdit(message) : undefined}
+                  onReact={(emoji) => void react(message, emoji)}
+                  onJumpTo={jumpTo}
+                  myId={myId}
+                  memberName={memberName}
                 />
               </div>
             );
@@ -329,6 +468,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
             >
               <div className="bubble">
                 {message.forwarded && <ForwardedLabel />}
+                {message.replyTo && <ReplyQuote reply={message.replyTo} memberName={memberName} />}
                 {message.attachments.length > 0 && (
                   <div className="attachments">
                     {message.attachments.map((attachment, index) => (
@@ -380,6 +520,27 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
           </button>
         </div>
       ))}
+      {reactionError && (
+        <div className="key-banner" role="alert">
+          <span className="msg__failed">{reactionError}</span>
+          <button className="text-btn" onClick={() => setReactionError(null)}>
+            Tamam
+          </button>
+        </div>
+      )}
+      {iBlocked && other && (
+        <div className="key-banner" role="status">
+          <span>Bu kişiyi engellediniz.</span>
+          <button className="text-btn" onClick={() => toggleBlock(other)}>
+            Engeli kaldır
+          </button>
+        </div>
+      )}
+      {accountDeleted && (
+        <div className="key-banner" role="status">
+          Bu kişi hesabını sildi. Bu sohbete artık mesaj gönderilemez.
+        </div>
+      )}
       {missingKeys.length > 0 && (
         <div className="key-banner" role="status">
           {missingKeys.length === 1 ? memberName(missingKeys[0].userId) : `${missingKeys.length} kişi`} henüz şifrelemeyi
@@ -388,12 +549,25 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
       )}
       <Composer
         conversationId={conversationId}
-        blocked={missingKeys.length > 0}
+        blocked={missingKeys.length > 0 || iBlocked || accountDeleted}
         onSend={handleSend}
+        onEdit={edit}
+        memberName={memberName}
       />
       <ForwardDialog message={forwarding} myId={myId} onForward={forward} onClose={() => setForwarding(null)} />
       <DeleteMessageDialog message={deleting} myId={myId} onClose={() => setDeleting(null)} />
       <ClearConversationDialog conversationId={conversationId} mode={clearing} onClose={() => setClearing(null)} />
+      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
+      <ReportDialog target={reportTarget} messages={messages} onClose={() => setReportTarget(null)} />
+      {conversation.type === "group" && (
+        <GroupInfoDialog
+          conversation={conversation}
+          myId={myId}
+          open={groupInfoOpen}
+          onClose={() => setGroupInfoOpen(false)}
+          onReport={(user) => setReportTarget({ user, conversationId })}
+        />
+      )}
       <SecurityDialog
         open={securityOpen}
         onClose={() => setSecurityOpen(false)}
@@ -418,6 +592,60 @@ function ForwardedLabel() {
   );
 }
 
+function ReplyQuote({ reply, memberName, onJump }: { reply: ReplyRef; memberName: (id: string) => string; onJump?: () => void }) {
+  const content = (
+    <>
+      <span className="bubble__reply-name">{memberName(reply.senderId)}</span>
+      <span className="bubble__reply-text">{reply.preview || "Mesaj"}</span>
+    </>
+  );
+  return onJump ? (
+    <button type="button" className="bubble__reply" onClick={onJump} aria-label={`Yanıtlanan mesaja git: ${reply.preview}`}>
+      {content}
+    </button>
+  ) : (
+    <div className="bubble__reply">{content}</div>
+  );
+}
+
+function ReactionBar({
+  reactions,
+  myId,
+  memberName,
+  onReact,
+}: {
+  reactions: Reaction[];
+  myId: string;
+  memberName: (id: string) => string;
+  onReact: (emoji: string | null) => void;
+}) {
+  const groups = new Map<string, string[]>();
+  for (const reaction of reactions) groups.set(reaction.emoji, [...(groups.get(reaction.emoji) ?? []), reaction.userId]);
+  const mine = reactions.find((r) => r.userId === myId)?.emoji ?? null;
+  return (
+    <div className="reactions">
+      {[...groups].map(([emoji, userIds]) => {
+        const names = userIds.map(memberName).join(", ");
+        const active = mine === emoji;
+        return (
+          <button
+            key={emoji}
+            type="button"
+            className={`reaction${active ? " reaction--mine" : ""}`}
+            title={names}
+            aria-label={`${emoji} ${userIds.length}: ${names}${active ? ". Kaldırmak için dokunun" : ""}`}
+            aria-pressed={active}
+            onClick={() => onReact(active ? null : emoji)}
+          >
+            <span aria-hidden="true">{emoji}</span>
+            {userIds.length > 1 && <span className="reaction__count">{userIds.length}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function MessageRow({
   message,
   own,
@@ -429,6 +657,12 @@ function MessageRow({
   activeMatch,
   onForward,
   onDelete,
+  onReply,
+  onEdit,
+  onReact,
+  onJumpTo,
+  myId,
+  memberName,
 }: {
   message: ChatMessage;
   own: boolean;
@@ -440,9 +674,16 @@ function MessageRow({
   activeMatch: boolean;
   onForward: () => void;
   onDelete: () => void;
+  onReply: () => void;
+  onEdit?: () => void;
+  onReact: (emoji: string | null) => void;
+  onJumpTo: (messageId: number) => void;
+  myId: string;
+  memberName: (id: string) => string;
 }) {
   const { security } = message;
   const readable = security === "encrypted" || security === "legacy";
+  const myReaction = message.reactions.find((r) => r.userId === myId)?.emoji ?? null;
   return (
     <div className={`msg${own ? " msg--own" : ""}${first ? " msg--first" : ""}${last ? " msg--last" : ""}`} data-message-id={message.id}>
       {first && !own && senderName && <div className="msg__sender">{senderName}</div>}
@@ -458,17 +699,34 @@ function MessageRow({
           ) : (
             <>
               {message.forwarded && <ForwardedLabel />}
+              {message.replyTo && (
+                <ReplyQuote
+                  reply={message.replyTo}
+                  memberName={memberName}
+                  onJump={() => onJumpTo(message.replyTo!.id)}
+                />
+              )}
               {message.attachments.length > 0 && <MessageAttachments attachments={message.attachments} />}
               <Highlight text={message.body} term={term} active={activeMatch} />
             </>
           )}
         </div>
-        <MessageMenu onForward={readable ? onForward : undefined} onDelete={onDelete} />
+        <MessageMenu
+          onReply={readable ? onReply : undefined}
+          onEdit={onEdit}
+          onForward={readable ? onForward : undefined}
+          onDelete={onDelete}
+          reaction={readable ? { current: myReaction, onPick: onReact } : undefined}
+        />
       </div>
-      {(last || seen || security === "failed") && (
+      {message.reactions.length > 0 && (
+        <ReactionBar reactions={message.reactions} myId={myId} memberName={memberName} onReact={onReact} />
+      )}
+      {(last || seen || security === "failed" || message.edited) && (
         <div className="msg__meta">
           <span>
             <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>
+            {message.edited && " · Düzenlendi"}
             {seen && " · Görüldü"}
           </span>
         </div>

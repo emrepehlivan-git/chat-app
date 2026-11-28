@@ -61,7 +61,8 @@ export function otherMember(conversation: ConversationSummary, myId: string): Pu
 
 export function conversationTitle(conversation: ConversationSummary, myId: string) {
   if (conversation.type === "group") return conversation.name ?? "Grup";
-  return otherMember(conversation, myId)?.displayName ?? "Sohbet";
+  // Birebir sohbette karşı taraf yoksa hesabını silmiştir.
+  return otherMember(conversation, myId)?.displayName ?? "Silinmiş hesap";
 }
 
 /** crypto.randomUUID yalnızca güvenli bağlamda var; yerel ağdan HTTP ile açılınca da çalışsın. */

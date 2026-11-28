@@ -83,6 +83,7 @@ export const verifications = pgTable(
 );
 
 export const conversationType = pgEnum("conversation_type", ["direct", "group"]);
+export const memberRole = pgEnum("member_role", ["admin", "member"]);
 
 export const conversations = pgTable("conversations", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -108,6 +109,9 @@ export const conversationMembers = pgTable(
     clearedMessageId: bigint("cleared_message_id", { mode: "number" }).notNull().default(0),
     // "Sohbeti sil": sohbet bu üyenin listesinden kalkar; yeni mesaj gelince geri döner.
     hiddenAt: timestamp("hidden_at", { withTimezone: true }),
+    // Yalnızca gruplarda anlamlıdır: yönetici üye ekler, çıkarır, grubu yeniden adlandırır.
+    role: memberRole("role").notNull().default("member"),
+    joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ columns: [t.conversationId, t.userId] }),
@@ -133,6 +137,8 @@ export const messages = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     // Herkesten silinen mesajın içeriği kalıcı olarak temizlenir; satır "silindi" göstergesi için kalır.
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    // Son düzenleme zamanı. "Düzenlendi" etiketi imzalı içerikten gelir; bu sütun yalnızca sıralama ve süre içindir.
+    editedAt: timestamp("edited_at", { withTimezone: true }),
   },
   (t) => [
     index("messages_conversation_idx").on(t.conversationId, t.id.desc()),
@@ -200,4 +206,80 @@ export const userKeys = pgTable(
     primaryKey({ columns: [t.userId, t.keyId] }),
     uniqueIndex("user_keys_current_idx").on(t.userId).where(sql`${t.retiredAt} is null`),
   ],
+);
+
+// Tepkiler sabit bir emoji kümesindendir ve şifrelenmez: sunucu kimin hangi mesaja hangi tepkiyi verdiğini görür.
+export const messageReactions = pgTable(
+  "message_reactions",
+  {
+    messageId: bigint("message_id", { mode: "number" })
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    emoji: text("emoji").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  // Kişi başına tek tepki; yenisi eskisinin yerine geçer.
+  (t) => [primaryKey({ columns: [t.messageId, t.userId] })],
+);
+
+// Engelleme tek yönlüdür ama etkisi iki yönlüdür: taraflar birbirine yazamaz ve birbirini gruba ekleyemez.
+export const userBlocks = pgTable(
+  "user_blocks",
+  {
+    blockerId: uuid("blocker_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    blockedId: uuid("blocked_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.blockerId, t.blockedId] }),
+    index("user_blocks_blocked_idx").on(t.blockedId),
+    check("user_blocks_not_self", sql`${t.blockerId} <> ${t.blockedId}`),
+  ],
+);
+
+export const reportReason = pgEnum("report_reason", ["spam", "harassment", "inappropriate", "impersonation", "other"]);
+
+// Mesajlar şifreli olduğu için sunucu kanıtı kendisi göremez; şikâyet eden isterse son mesajları
+// kendi cihazında çözüp ekler (evidence). Raporlar yönetici tarafından veritabanından incelenir.
+export const userReports = pgTable(
+  "user_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reporterId: uuid("reporter_id").references(() => users.id, { onDelete: "set null" }),
+    reportedId: uuid("reported_id").references(() => users.id, { onDelete: "set null" }),
+    conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    reason: reportReason("reason").notNull(),
+    note: text("note"),
+    evidence: jsonb("evidence").$type<{ messageId: number; senderId: string; text: string; createdAt: string }[]>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [index("user_reports_reported_idx").on(t.reportedId, t.createdAt)],
+);
+
+// Web Push abonelikleri. Bildirimde mesaj içeriği yoktur; yalnızca kimden geldiği yazar.
+// Abonelik oturuma bağlıdır: çıkış yapılan veya uzaktan kapatılan cihaz bildirim almaz.
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("push_subscriptions_user_idx").on(t.userId)],
 );

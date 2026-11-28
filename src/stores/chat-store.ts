@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Attachment } from "@/lib/types";
+import type { Attachment, ChatMessage, ReplyRef } from "@/lib/types";
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE } from "@/lib/validation";
 
 /** Yeni seçilen dosya veya iletilen mesajın mevcut eki. */
@@ -11,6 +11,7 @@ export type PendingMessage = {
   body: string;
   attachments: OutgoingAttachment[];
   forwarded: boolean;
+  replyTo?: ReplyRef;
   createdAt: string;
   failed: boolean;
   error?: string;
@@ -32,6 +33,11 @@ type ChatState = {
   pending: Record<string, PendingMessage[]>;
   newChatOpen: boolean;
   profileOpen: boolean;
+  settingsOpen: boolean;
+  /** Yazma alanının üstünde gösterilen yanıt alıntısı. */
+  replying: Record<string, ReplyRef | undefined>;
+  /** Düzenlenen mesaj ve düzenlemeye başlamadan önceki taslak. */
+  editing: Record<string, { message: ChatMessage; previousDraft: string } | undefined>;
 
   setConnection: (status: ConnectionStatus) => void;
   setOnlineUsers: (ids: string[]) => void;
@@ -49,6 +55,12 @@ type ChatState = {
   removePending: (conversationId: string, clientId: string) => void;
   setNewChatOpen: (open: boolean) => void;
   setProfileOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
+  startReply: (conversationId: string, reply: ReplyRef) => void;
+  cancelReply: (conversationId: string) => void;
+  startEdit: (message: ChatMessage) => void;
+  /** Düzenleme bitince veya iptal edilince önceki taslak geri gelir. */
+  endEdit: (conversationId: string) => void;
 };
 
 export const useChatStore = create<ChatState>((set) => ({
@@ -61,6 +73,9 @@ export const useChatStore = create<ChatState>((set) => ({
   pending: {},
   newChatOpen: false,
   profileOpen: false,
+  settingsOpen: false,
+  replying: {},
+  editing: {},
 
   setConnection: (connection) => set({ connection }),
   setOnlineUsers: (ids) => set({ onlineUserIds: new Set(ids) }),
@@ -162,4 +177,33 @@ export const useChatStore = create<ChatState>((set) => ({
     }),
   setNewChatOpen: (newChatOpen) => set({ newChatOpen }),
   setProfileOpen: (profileOpen) => set({ profileOpen }),
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  startReply: (conversationId, reply) =>
+    set((state) => ({
+      replying: { ...state.replying, [conversationId]: reply },
+      // Yanıt ve düzenleme aynı anda olmaz.
+      ...(state.editing[conversationId] ? endEditState(state, conversationId) : {}),
+    })),
+  cancelReply: (conversationId) =>
+    set((state) => ({ replying: { ...state.replying, [conversationId]: undefined } })),
+  startEdit: (message) =>
+    set((state) => {
+      const id = message.conversationId;
+      const previousDraft = state.editing[id]?.previousDraft ?? state.drafts[id] ?? "";
+      return {
+        editing: { ...state.editing, [id]: { message, previousDraft } },
+        drafts: { ...state.drafts, [id]: message.body },
+        replying: { ...state.replying, [id]: undefined },
+      };
+    }),
+  endEdit: (conversationId) => set((state) => endEditState(state, conversationId)),
 }));
+
+function endEditState(state: ChatState, conversationId: string): Partial<ChatState> {
+  const current = state.editing[conversationId];
+  if (!current) return {};
+  return {
+    editing: { ...state.editing, [conversationId]: undefined },
+    drafts: { ...state.drafts, [conversationId]: current.previousDraft },
+  };
+}

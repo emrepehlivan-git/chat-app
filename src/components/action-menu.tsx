@@ -1,15 +1,31 @@
 "use client";
 
-import { EllipsisVertical, Forward, type LucideIcon, Trash2 } from "lucide-react";
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { EllipsisVertical, Forward, type LucideIcon, Pencil, Reply, Trash2 } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { REACTIONS } from "@/lib/validation";
 
 const VIEWPORT_GAP = 8;
 
 export type ActionMenuItem = { label: string; icon: LucideIcon; onSelect: () => void; danger?: boolean };
 
-export function MessageMenu({ onForward, onDelete }: { onForward?: () => void; onDelete: () => void }) {
+export function MessageMenu({
+  onReply,
+  onEdit,
+  onForward,
+  onDelete,
+  reaction,
+}: {
+  onReply?: () => void;
+  onEdit?: () => void;
+  onForward?: () => void;
+  onDelete: () => void;
+  /** Tepki verilebiliyorsa kişinin mevcut tepkisi ve seçim işlevi. */
+  reaction?: { current: string | null; onPick: (emoji: string | null) => void };
+}) {
   const items: ActionMenuItem[] = [
+    ...(onReply ? [{ label: "Yanıtla", icon: Reply, onSelect: onReply }] : []),
+    ...(onEdit ? [{ label: "Düzenle", icon: Pencil, onSelect: onEdit }] : []),
     ...(onForward ? [{ label: "İlet", icon: Forward, onSelect: onForward }] : []),
     { label: "Sil", icon: Trash2, onSelect: onDelete },
   ];
@@ -19,6 +35,32 @@ export function MessageMenu({ onForward, onDelete }: { onForward?: () => void; o
       items={items}
       buttonClassName={(open) => `msg__more${open ? " msg__more--open" : ""}`}
       iconSize={16}
+      header={
+        reaction &&
+        ((close) => (
+          <div className="menu__reactions" role="group" aria-label="Tepki ver">
+            {REACTIONS.map((emoji) => {
+              const active = reaction.current === emoji;
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  role="menuitem"
+                  className={`menu__reaction${active ? " menu__reaction--active" : ""}`}
+                  aria-label={active ? `${emoji} tepkisini kaldır` : `${emoji} tepkisi ver`}
+                  aria-pressed={active}
+                  onClick={() => {
+                    close();
+                    reaction.onPick(active ? null : emoji);
+                  }}
+                >
+                  {emoji}
+                </button>
+              );
+            })}
+          </div>
+        ))
+      }
     />
   );
 }
@@ -28,11 +70,14 @@ export function ActionMenu({
   items,
   buttonClassName,
   iconSize = 20,
+  header,
 }: {
   label: string;
   items: ActionMenuItem[];
   buttonClassName: (open: boolean) => string;
   iconSize?: number;
+  /** Öğelerin üstünde gösterilir (ör. tepki satırı). */
+  header?: (close: () => void) => ReactNode;
 }) {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const [open, setOpen] = useState(false);
@@ -121,6 +166,7 @@ export function ActionMenu({
             style={position ?? { visibility: "hidden", top: 0, left: 0 }}
             onKeyDown={onKeyDown}
           >
+            {header?.(() => close(false))}
             {items.map(({ label: itemLabel, icon: Icon, onSelect, danger }) => (
               <button
                 key={itemLabel}

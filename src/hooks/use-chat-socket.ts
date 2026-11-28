@@ -4,16 +4,22 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
   applyConversationCleared,
+  applyConversationRemoved,
   applyMessageDeleted,
+  applyMessageEdited,
   applyMessageHidden,
   applyMessageToConversations,
+  applyReaction,
   applyRead,
   applyUserUpdate,
   insertMessage,
   queryKeys,
 } from "@/lib/chat-cache";
-import { decryptWireMessage, forgetKeys, getActiveIdentity } from "@/lib/e2e/session";
+import { closeSession, decryptWireMessage, forgetKeys, getActiveIdentity } from "@/lib/e2e/session";
+import { conversationTitle, messagePreview } from "@/lib/format";
+import { notifyMessage } from "@/lib/notifications";
 import { getSocket } from "@/lib/socket-client";
+import type { ChatMessage, ConversationSummary } from "@/lib/types";
 import { useChatStore } from "@/stores/chat-store";
 
 const TYPING_EXPIRY_MS = 5000;
@@ -29,6 +35,20 @@ export function useChatSocket(myId: string) {
     let hasConnected = false;
     // Çözme eşzamansız; mesajlar geldikleri sırayla işlensin, okunmamış sayacı şaşmasın.
     let decryptQueue: Promise<void> = Promise.resolve();
+
+    const showNotification = (message: ChatMessage) => {
+      const conversation = client
+        .getQueryData<ConversationSummary[]>(queryKeys.conversations)
+        ?.find((c) => c.id === message.conversationId);
+      if (!conversation) return;
+      const sender = conversation.members.find((m) => m.id === message.senderId)?.displayName ?? "Biri";
+      const preview = messagePreview(message);
+      notifyMessage({
+        conversationId: message.conversationId,
+        title: conversationTitle(conversation, myId),
+        text: conversation.type === "group" ? `${sender}: ${preview}` : preview,
+      });
+    };
 
     const clearTypingTimer = (key: string) => {
       const timer = typingTimers.get(key);
@@ -47,9 +67,10 @@ export function useChatSocket(myId: string) {
       hasConnected = true;
     };
     const onDisconnect = (reason: string) => {
-      // Sunucu bağlantıyı yalnızca çıkış yapılınca keser (ör. başka sekmeden); otomatik bağlanılmaz.
+      // Sunucu bağlantıyı yalnızca oturum kapanınca keser: çıkış, uzaktan oturum kapatma, şifre değişimi veya
+      // hesap silme. Özel anahtar bu cihazda kalmasın; sonraki girişte yedekten geri gelir.
       if (reason === "io server disconnect") {
-        window.location.assign("/login");
+        void closeSession(myId).finally(() => window.location.assign("/login"));
         return;
       }
       store.setConnection("disconnected");
@@ -87,6 +108,7 @@ export function useChatSocket(myId: string) {
           if (!applyMessageToConversations(client, message, myId)) {
             client.invalidateQueries({ queryKey: queryKeys.conversations });
           }
+          if (message.senderId !== myId) showNotification(message);
         } catch {
           // Anahtarlar alınamadı (ör. ağ hatası); sayfaları yeniden çekmek yeniden çözmeyi de dener.
           client.invalidateQueries({ queryKey: queryKeys.conversations });
@@ -101,8 +123,36 @@ export function useChatSocket(myId: string) {
     socket.on("message:hidden", (payload) => {
       decryptQueue = decryptQueue.then(() => applyMessageHidden(client, payload));
     });
+    socket.on("message:edited", (wire) => {
+      decryptQueue = decryptQueue.then(async () => {
+        try {
+          applyMessageEdited(client, await decryptWireMessage(wire));
+        } catch {
+          client.invalidateQueries({ queryKey: queryKeys.messages(wire.conversationId) });
+        }
+      });
+    });
+    socket.on("message:reaction", (payload) => {
+      decryptQueue = decryptQueue.then(() => applyReaction(client, payload));
+    });
     socket.on("conversation:new", () => {
       client.invalidateQueries({ queryKey: queryKeys.conversations });
+      // Yeni kişiler çevrimiçi listesine girsin.
+      socket.emit("presence:sync");
+    });
+    socket.on("conversation:updated", ({ conversationId }) => {
+      client.invalidateQueries({ queryKey: queryKeys.conversations });
+      client.invalidateQueries({ queryKey: queryKeys.memberKeys(conversationId) });
+      // Silinen bir hesabın mesajları da gitmiş olabilir.
+      client.invalidateQueries({ queryKey: queryKeys.messages(conversationId) });
+      socket.emit("presence:sync");
+    });
+    socket.on("conversation:removed", ({ conversationId }) => {
+      decryptQueue = decryptQueue.then(() => applyConversationRemoved(client, conversationId));
+      socket.emit("presence:sync");
+    });
+    socket.on("blocks:updated", () => {
+      client.invalidateQueries({ queryKey: queryKeys.blocks });
     });
     socket.on("conversation:cleared", (payload) => {
       decryptQueue = decryptQueue.then(() => applyConversationCleared(client, payload));

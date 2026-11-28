@@ -1650,3 +1650,340 @@ button.attachment-image__state {
 .menu__item--danger {
   color: var(--danger);
 }
+
+/* Tehlikeli işlemler */
+.btn--danger {
+  background: var(--danger);
+  color: var(--surface);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn--danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 88%, var(--ink));
+  }
+}
+
+/* Başlık: grupta dokununca bilgi açılır */
+.pane__heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.pane__heading--button {
+  padding: var(--s-1) var(--s-2);
+  margin-left: calc(var(--s-2) * -1);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pane__heading--button:hover {
+    background: var(--surface-2);
+  }
+}
+
+/* Yanıt ve düzenleme çubuğu */
+.composer__context {
+  display: flex;
+  flex-basis: 100%;
+  gap: var(--s-3);
+  align-items: center;
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3);
+  border-left: 3px solid var(--action);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.composer__context-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.composer__context-title {
+  color: var(--ink);
+  font-size: var(--t-label);
+  font-weight: 600;
+}
+
+/* Balon içindeki yanıt alıntısı */
+.bubble__reply {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: var(--s-2);
+  padding: var(--s-1) var(--s-3);
+  border: 0;
+  border-left: 3px solid var(--action);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+}
+
+button.bubble__reply {
+  cursor: pointer;
+}
+
+.bubble__reply-name {
+  color: var(--action);
+  font-size: var(--t-label);
+  font-weight: 600;
+}
+
+.bubble__reply-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--t-small);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.msg--flash .bubble {
+  box-shadow: 0 0 0 3px var(--action);
+  transition: box-shadow var(--m-out) var(--m-ease);
+}
+
+/* Tepkiler */
+.menu__reactions {
+  display: flex;
+  gap: 2px;
+  padding: 2px 2px var(--s-1);
+  margin-bottom: var(--s-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.menu__reaction {
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font-size: 20px;
+  cursor: pointer;
+  transition: transform var(--m-press) var(--m-ease), background-color var(--m-out) var(--m-ease);
+}
+
+.menu__reaction:focus-visible,
+.menu__reaction--active {
+  background: var(--surface-2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .menu__reaction:hover {
+    background: var(--surface-2);
+    transform: scale(1.12);
+  }
+}
+
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  max-width: min(72%, 620px);
+  margin-top: calc(var(--s-1) * -1);
+  position: relative;
+}
+
+.reaction {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.reaction--mine {
+  border-color: var(--action);
+  background: color-mix(in srgb, var(--action) 14%, var(--surface));
+}
+
+.reaction__count {
+  color: var(--muted);
+  font-size: var(--t-label);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Form seçimleri */
+.choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice-list legend {
+  margin-bottom: var(--s-2);
+}
+
+.choice {
+  display: flex;
+  gap: var(--s-3);
+  align-items: flex-start;
+  min-height: 32px;
+  padding: var(--s-1) 0;
+  font-size: var(--t-small);
+  cursor: pointer;
+}
+
+.choice input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  accent-color: var(--action);
+}
+
+.input--area {
+  height: auto;
+  min-height: 80px;
+  padding: var(--s-3) var(--s-4);
+  resize: vertical;
+  font: inherit;
+}
+
+/* Grup bilgisi */
+.group__name {
+  display: flex;
+  gap: var(--s-2);
+  align-items: flex-start;
+}
+
+.group__name .btn {
+  margin-top: 26px;
+}
+
+.group__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.group__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.group__add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.group__add-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.people--compact {
+  flex: none;
+  min-height: 0;
+  max-height: 220px;
+}
+
+.member-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.member-row {
+  display: flex;
+  gap: var(--s-3);
+  align-items: center;
+  min-height: 56px;
+  padding: var(--s-1) 0;
+  border-top: 1px solid var(--line);
+}
+
+.member-row:first-child {
+  border-top: 0;
+}
+
+.member-row .person__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.role-badge {
+  display: inline-block;
+  flex: none;
+  margin-left: var(--s-2);
+  padding: 2px var(--s-2);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+/* Ayarlar */
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+  overflow-y: auto;
+  margin: 0 calc(var(--s-2) * -1);
+  padding: 0 var(--s-2);
+}
+
+.settings__section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--line);
+}
+
+.settings__section:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.settings__section > .member-list {
+  align-self: stretch;
+}
+
+.settings__title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.settings__danger {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: var(--s-3);
+}

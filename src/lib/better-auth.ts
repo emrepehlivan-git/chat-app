@@ -9,6 +9,8 @@ import { username } from "better-auth/plugins";
 import { db } from "@/db";
 import { accounts, sessions, users, verifications } from "@/db/schema";
 import { getIO, sessionRoom } from "@/server/io";
+import { CLIENT_IP_HEADER } from "@/server/client-ip";
+import { logger } from "./logger";
 import { hitLimit, resetLimit } from "./rate-limit";
 import type { PublicUser } from "./types";
 import { loginSchema, registerSchema } from "./validation";
@@ -38,7 +40,18 @@ async function verifyPassword({ hash, password }: { hash: string; password: stri
 // Better Auth e-postayı zorunlu tutar, uygulama kullanmaz. .invalid (RFC 2606) gerçek bir posta kutusuna çözümlenmez.
 export const syntheticEmail = (username: string) => `${username}@users.invalid`;
 
-const loginLimitKey = (name: unknown) => `login:${String(name).trim().toLowerCase()}`;
+const log = logger.child("auth");
+
+// Yalnızca kullanıcı adına bağlı bir sınır, başkasının yanlış denemeleriyle hesabı kilitlemeye izin verirdi.
+// Bu yüzden sayaç IP + kullanıcı adı çiftindedir; IP başına ayrı ve daha geniş bir sınır da toplu denemeyi keser.
+const loginPairKey = (ip: string, name: unknown) => `login:${ip}:${String(name).trim().toLowerCase()}`;
+const LOGIN_PAIR_LIMIT = 10;
+const LOGIN_IP_LIMIT = 50;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const SIGNUP_IP_LIMIT = 5;
+const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
+
+const requestIp = (headers: Headers | undefined) => headers?.get(CLIENT_IP_HEADER) ?? "unknown";
 
 export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL,
@@ -55,11 +68,15 @@ export const auth = betterAuth({
     password: { hash: hashPassword, verify: verifyPassword },
   },
   // Giriş yalnızca kullanıcı adıyla; profil alanları registerSchema'yı atlayarak değiştirilemesin.
-  disabledPaths: ["/sign-in/email", "/update-user", "/is-username-available"],
+  // /list-sessions oturum belirteçlerini JavaScript'e açar, /delete-user ek dosyaları diskte bırakır;
+  // ikisinin yerine /api/sessions ve DELETE /api/users/me kullanılır.
+  disabledPaths: ["/sign-in/email", "/update-user", "/is-username-available", "/list-sessions", "/delete-user"],
   advanced: {
     cookiePrefix: "chat",
     useSecureCookies: process.env.COOKIE_SECURE === "true",
     database: { generateId: "uuid" },
+    // server.ts bu başlığı güvenilir değerle doldurur; oturum listesindeki IP de buradan gelir.
+    ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
   },
   databaseHooks: {
     session: {
@@ -74,6 +91,12 @@ export const auth = betterAuth({
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
       if (ctx.path === "/sign-up/email") {
+        if (hitLimit(`signup:${requestIp(ctx.headers)}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS)) {
+          log.warn("Kayıt sınırı aşıldı", { ip: requestIp(ctx.headers) });
+          throw new APIError("TOO_MANY_REQUESTS", {
+            message: "Bu ağdan çok fazla hesap açıldı. Bir saat sonra tekrar deneyin.",
+          });
+        }
         const parsed = registerSchema.safeParse({
           username: ctx.body?.username,
           displayName: ctx.body?.name,
@@ -104,7 +127,11 @@ export const auth = betterAuth({
         if (!parsed.success) {
           throw new APIError("BAD_REQUEST", { message: "Kullanıcı adı veya şifre hatalı." });
         }
-        if (hitLimit(loginLimitKey(parsed.data.username), 10, 15 * 60 * 1000)) {
+        const ip = requestIp(ctx.headers);
+        const pairLimited = hitLimit(loginPairKey(ip, parsed.data.username), LOGIN_PAIR_LIMIT, LOGIN_WINDOW_MS);
+        const ipLimited = hitLimit(`login-ip:${ip}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
+        if (pairLimited || ipLimited) {
+          log.warn("Giriş sınırı aşıldı", { ip, scope: ipLimited ? "ip" : "pair" });
           throw new APIError("TOO_MANY_REQUESTS", {
             message: "Çok fazla deneme yapıldı. 15 dakika sonra tekrar deneyin.",
           });
@@ -114,7 +141,7 @@ export const auth = betterAuth({
     }),
     after: createAuthMiddleware(async (ctx) => {
       if (ctx.path === "/sign-in/username" && ctx.context.newSession) {
-        resetLimit(loginLimitKey(ctx.body?.username));
+        resetLimit(loginPairKey(requestIp(ctx.headers), ctx.body?.username));
       }
     }),
   },
