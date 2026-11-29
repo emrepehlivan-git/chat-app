@@ -45,7 +45,7 @@ npm run dev
 | `npm run db:generate` | Generates a new migration after `src/db/schema.ts` changes |
 | `npm run db:studio` | Drizzle Studio |
 
-CI (`.github/workflows/ci.yml`) runs the typecheck, lint, both test suites against PostgreSQL, a check that migrations match the schema, and the build.
+A Git `pre-push` hook (Husky, installed by `npm install`) runs the typecheck, lint, unit tests and a check that migrations match the schema; the push is aborted if any of them fails. Database tests also run when `TEST_DATABASE_URL` is set, for example `postgres://chat:chat@127.0.0.1:5432/chat_test`. To skip the hook once: `git push --no-verify`.
 
 ## Localization
 
