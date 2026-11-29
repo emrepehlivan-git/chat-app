@@ -6,3 +6,9 @@ data
 next-env.d.ts
 *.tsbuildinfo
 .DS_Store
+
+# Agent skills (vendored third-party content; reinstall from skills-lock.json)
+.agents/
+.claude/skills/
+.claude/settings.local.json
+.taste-skill/
