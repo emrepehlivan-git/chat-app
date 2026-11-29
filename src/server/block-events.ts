@@ -1,6 +1,6 @@
 import { getContactIds } from "./chat-service";
 import { getIO, userRoom } from "./io";
-import { isOnline } from "./presence";
+import { onlineAmong } from "./presence";
 
 /**
  * Fixes both sides' presence after a block change. The blocked user is never told they were blocked;
@@ -17,6 +17,7 @@ export async function applyBlockPresence(blockerId: string, blockedId: string, b
   }
   // Block lifted: if they still share a conversation, show each other's current status.
   if (!(await getContactIds(blockerId)).includes(blockedId)) return;
-  io.to(userRoom(blockedId)).emit("presence:update", { userId: blockerId, online: isOnline(blockerId) });
-  io.to(userRoom(blockerId)).emit("presence:update", { userId: blockedId, online: isOnline(blockedId) });
+  const online = await onlineAmong([blockerId, blockedId]);
+  io.to(userRoom(blockedId)).emit("presence:update", { userId: blockerId, online: online.has(blockerId) });
+  io.to(userRoom(blockerId)).emit("presence:update", { userId: blockedId, online: online.has(blockedId) });
 }

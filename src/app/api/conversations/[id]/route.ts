@@ -15,7 +15,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   const guard = await requireGroup((await context.params).id, me, { admin: true });
   if ("error" in guard) return guard.error;
-  if (hitLimit(`group-edit:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
+  if (await hitLimit(`group-edit:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const parsed = renameGroupSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(parsed.error.issues[0]?.message ?? t.errors.group.invalidName, 400);

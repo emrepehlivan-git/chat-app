@@ -25,6 +25,14 @@ export type KeyBackup = {
   ciphertext: string;
 };
 
+/** Private keys sealed with a key derived (HKDF) from the recovery code; see src/lib/e2e/recovery.ts. */
+export type RecoveryBackup = {
+  v: 1;
+  salt: string;
+  iv: string;
+  ciphertext: string;
+};
+
 export type KeyBundle = {
   userId: string;
   keyId: string;
@@ -209,3 +217,24 @@ export type SessionInfo = {
 };
 
 export type ReportReason = "spam" | "harassment" | "inappropriate" | "impersonation" | "other";
+
+export type ReportEvidence = { messageId: number; senderId: string; text: string; createdAt: string };
+
+export type AdminReport = {
+  id: string;
+  reason: ReportReason;
+  note: string | null;
+  evidence: ReportEvidence[];
+  conversationId: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+  /** Username of the moderator who resolved it. */
+  resolvedBy: string | null;
+  /** null when the account was deleted. */
+  reporter: PublicUser | null;
+  reported: (PublicUser & { bannedAt: string | null; isAdmin: boolean; openReports: number }) | null;
+};
+
+export type AdminReportPage = { reports: AdminReport[]; nextCursor: string | null };
+
+export type RecoveryStatus = { configured: false } | { configured: true; coversCurrentKey: boolean; createdAt: string };

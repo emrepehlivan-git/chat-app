@@ -38,6 +38,10 @@ async function verifyPassword({ hash, password }: { hash: string; password: stri
   return timingSafeEqual(actual, expected);
 }
 
+/** scrypt hashing for other secrets too (recovery verifiers); same format as the stored passwords. */
+export const hashSecret = hashPassword;
+export const verifySecret = verifyPassword;
+
 // Better Auth requires an email the app never uses. .invalid (RFC 2606) never resolves to a real mailbox.
 export const syntheticEmail = (username: string) => `${username}@users.invalid`;
 
@@ -81,6 +85,20 @@ export const auth = betterAuth({
   },
   databaseHooks: {
     session: {
+      create: {
+        // Runs after the password check, so it reveals nothing to someone who does not know the password.
+        before: async (session) => {
+          const [user] = await db
+            .select({ bannedAt: users.bannedAt })
+            .from(users)
+            .where(eq(users.id, session.userId))
+            .limit(1);
+          if (user?.bannedAt) {
+            log.warn("Sign-in refused for a banned account", { userId: session.userId });
+            throw new APIError("FORBIDDEN", { message: t.errors.account.banned });
+          }
+        },
+      },
       delete: {
         // Sockets of a signed-out or revoked session close immediately as well.
         after: async (session) => {
@@ -92,7 +110,7 @@ export const auth = betterAuth({
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
       if (ctx.path === "/sign-up/email") {
-        if (hitLimit(`signup:${requestIp(ctx.headers)}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS)) {
+        if (await hitLimit(`signup:${requestIp(ctx.headers)}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS)) {
           log.warn("Sign-up limit exceeded", { ip: requestIp(ctx.headers) });
           throw new APIError("TOO_MANY_REQUESTS", {
             message: t.errors.account.signupLimit,
@@ -129,8 +147,8 @@ export const auth = betterAuth({
           throw new APIError("BAD_REQUEST", { message: t.errors.account.loginFailed });
         }
         const ip = requestIp(ctx.headers);
-        const pairLimited = hitLimit(loginPairKey(ip, parsed.data.username), LOGIN_PAIR_LIMIT, LOGIN_WINDOW_MS);
-        const ipLimited = hitLimit(`login-ip:${ip}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
+        const pairLimited = await hitLimit(loginPairKey(ip, parsed.data.username), LOGIN_PAIR_LIMIT, LOGIN_WINDOW_MS);
+        const ipLimited = await hitLimit(`login-ip:${ip}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
         if (pairLimited || ipLimited) {
           log.warn("Sign-in limit exceeded", { ip, scope: ipLimited ? "ip" : "pair" });
           throw new APIError("TOO_MANY_REQUESTS", {
@@ -142,7 +160,7 @@ export const auth = betterAuth({
     }),
     after: createAuthMiddleware(async (ctx) => {
       if (ctx.path === "/sign-in/username" && ctx.context.newSession) {
-        resetLimit(loginPairKey(requestIp(ctx.headers), ctx.body?.username));
+        await resetLimit(loginPairKey(requestIp(ctx.headers), ctx.body?.username));
       }
     }),
   },

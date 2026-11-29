@@ -79,12 +79,12 @@ describe("client IP", () => {
 describe("rate limit", () => {
   test("returns true over the limit and resets after the window", async () => {
     const key = `test:${Math.random()}`;
-    assert.equal(hitLimit(key, 2, 50), false);
-    assert.equal(hitLimit(key, 2, 50), false);
-    assert.equal(hitLimit(key, 2, 50), true);
+    assert.equal(await hitLimit(key, 2, 50), false);
+    assert.equal(await hitLimit(key, 2, 50), false);
+    assert.equal(await hitLimit(key, 2, 50), true);
     await new Promise((resolve) => setTimeout(resolve, 60));
-    assert.equal(hitLimit(key, 2, 50), false);
-    resetLimit(key);
+    assert.equal(await hitLimit(key, 2, 50), false);
+    await resetLimit(key);
   });
 });
 

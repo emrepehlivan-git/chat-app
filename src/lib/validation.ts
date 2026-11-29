@@ -134,6 +134,42 @@ export const reportSchema = z.object({
   block: z.boolean().default(false),
 });
 
+const recoveryVerifierSchema = base64(64);
+const recoveryBackupSchema = z.object({
+  v: z.literal(1),
+  salt: base64(64),
+  iv: base64(32),
+  ciphertext: base64(2000),
+});
+
+export const setRecoverySchema = z.object({
+  password: z.string().min(1).max(128),
+  verifier: recoveryVerifierSchema,
+  /** The current key's id and the private keys sealed with the code; absent when there is no key to cover. */
+  keyId: keyIdSchema.optional(),
+  backup: recoveryBackupSchema.optional(),
+});
+
+export const recoveryChallengeSchema = z.object({
+  username: z.string().trim().toLowerCase().min(1).max(64),
+  verifier: recoveryVerifierSchema,
+});
+
+export const recoveryResetSchema = recoveryChallengeSchema.extend({
+  newPassword: passwordSchema,
+  /** The password backup rebuilt in the browser from the recovered keys, sealed with the new password. */
+  keyBackup: z.object({ keyId: keyIdSchema, backup: keyBackupSchema }).optional(),
+});
+
+export const adminReportsQuerySchema = z.object({
+  status: z.enum(["open", "resolved"]).default("open"),
+  /** Opaque cursor from the previous page (see src/server/admin-service.ts). */
+  before: z.string().max(100).optional(),
+});
+
+export const adminReportUpdateSchema = z.object({ resolved: z.boolean() });
+export const adminUserUpdateSchema = z.object({ banned: z.boolean() });
+
 export const deleteAccountSchema = z.object({ password: z.string().min(1).max(128) });
 
 export const pushSubscriptionSchema = z.object({

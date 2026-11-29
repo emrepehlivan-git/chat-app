@@ -18,7 +18,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   const guard = await requireGroup((await context.params).id, me, { admin: true });
   if ("error" in guard) return guard.error;
-  if (hitLimit(`group-add:${me.id}`, 20, 10 * 60 * 1000)) {
+  if (await hitLimit(`group-add:${me.id}`, 20, 10 * 60 * 1000)) {
     return jsonError(t.errors.group.tooManyAdded, 429);
   }
 

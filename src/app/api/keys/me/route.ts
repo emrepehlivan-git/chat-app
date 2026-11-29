@@ -21,7 +21,7 @@ export async function POST(request: Request) {
 
   const parsed = publishKeySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(t.errors.keys.invalid, 400);
-  if (hitLimit(`publish-key:${me.id}`, 10, 60 * 60 * 1000)) {
+  if (await hitLimit(`publish-key:${me.id}`, 10, 60 * 60 * 1000)) {
     return jsonError(t.errors.tooManyAttemptsLater, 429);
   }
 

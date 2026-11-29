@@ -19,6 +19,8 @@ export const queryKeys = {
   blocks: ["blocks"] as const,
   sessions: ["sessions"] as const,
   pushConfig: ["push-config"] as const,
+  recovery: ["recovery"] as const,
+  adminReports: (status: "open" | "resolved") => ["admin-reports", status] as const,
   usernameAvailable: (username?: string) =>
     (username === undefined ? ["username-available"] : ["username-available", username]) as readonly string[],
 };

@@ -1,11 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Laptop, X } from "lucide-react";
+import { Check, Copy, Laptop, ShieldCheck, X } from "lucide-react";
+import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api-client";
 import { queryKeys } from "@/lib/chat-cache";
 import { closeSession } from "@/lib/e2e/session";
+import { createRecoveryCode, NoKeyError, WrongPasswordError } from "@/lib/e2e/setup";
 import {
   disableNotifications,
   dropPushSubscription,
@@ -18,7 +20,7 @@ import {
 import type { SessionInfo } from "@/lib/types";
 import { useChatStore } from "@/stores/chat-store";
 import { Avatar } from "./avatar";
-import { useMe } from "./chat-shell";
+import { useIsAdmin, useMe } from "./chat-shell";
 import { type ConfirmRequest, ConfirmDialog } from "./confirm-dialog";
 import { ModalDialog } from "./modal-dialog";
 import { LOCALE, t } from "@/lib/i18n";
@@ -47,8 +49,10 @@ function Settings({ onClose }: { onClose: () => void }) {
       </div>
       <div className="settings">
         <NotificationSection />
+        <RecoverySection />
         <SessionsSection onConfirm={setConfirm} />
         <BlockedSection onConfirm={setConfirm} />
+        <AdminSection />
         <DeleteAccountSection />
       </div>
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
@@ -260,6 +264,132 @@ function BlockedSection({ onConfirm }: { onConfirm: (request: ConfirmRequest) =>
           </li>
         ))}
       </ul>
+    </Section>
+  );
+}
+
+function RecoverySection() {
+  const client = useQueryClient();
+  const status = useQuery({ queryKey: queryKeys.recovery, queryFn: api.recoveryStatus });
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const create = useMutation({
+    mutationFn: () => createRecoveryCode(password),
+    onSuccess: (next) => {
+      setCode(next);
+      setPassword("");
+      setOpen(false);
+      void client.invalidateQueries({ queryKey: queryKeys.recovery });
+    },
+  });
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (password && !create.isPending) create.mutate();
+  };
+  const copy = async () => {
+    if (!code) return;
+    await navigator.clipboard.writeText(code).catch(() => undefined);
+    setCopied(true);
+  };
+  const error =
+    create.error instanceof WrongPasswordError
+      ? t.errors.wrongPassword
+      : create.error instanceof NoKeyError
+        ? t.errors.recovery.noKey
+        : create.error
+          ? t.settings.recovery.failed
+          : null;
+  const data = status.data;
+
+  return (
+    <Section id="settings-recovery" title={t.settings.recovery.title} hint={t.settings.recovery.hint}>
+      {code ? (
+        <div className="recovery-code" role="status">
+          <p className="settings__title">{t.settings.recovery.showTitle}</p>
+          <p className="muted small">{t.settings.recovery.showBody}</p>
+          <code className="recovery-code__value" data-testid="recovery-code">
+            {code}
+          </code>
+          <div className="group__add-actions">
+            <button type="button" className="btn btn--secondary btn--sm" onClick={copy}>
+              {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+              {copied ? t.settings.recovery.copied : t.settings.recovery.copy}
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                setCode(null);
+                setCopied(false);
+              }}
+            >
+              {t.settings.recovery.done}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {status.isPending && <p className="muted small">{t.settings.sessions.loading}</p>}
+          {data && !data.configured && <p className="muted small">{t.settings.recovery.none}</p>}
+          {data?.configured && (
+            <p className="muted small">
+              {t.settings.recovery.active(dateTime.format(new Date(data.createdAt)))}
+            </p>
+          )}
+          {data?.configured && !data.coversCurrentKey && (
+            <p className="field__hint field__hint--error">{t.settings.recovery.stale}</p>
+          )}
+          {!open ? (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => setOpen(true)} disabled={!data}>
+              {data?.configured ? t.settings.recovery.regenerate : t.settings.recovery.create}
+            </button>
+          ) : (
+            <form className="settings__danger" onSubmit={onSubmit}>
+              {data?.configured && <p className="field__hint">{t.settings.recovery.regenerateNotice}</p>}
+              <label className="field">
+                <span className="field__label">{t.settings.recovery.password}</span>
+                <input
+                  className="input"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoFocus
+                />
+              </label>
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="group__add-actions">
+                <button type="button" className="btn btn--secondary" onClick={() => setOpen(false)} disabled={create.isPending}>
+                  {t.common.cancel}
+                </button>
+                <button className="btn btn--primary" disabled={!password || create.isPending}>
+                  {create.isPending ? t.settings.recovery.working : t.settings.recovery.generate}
+                </button>
+              </div>
+            </form>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
+function AdminSection() {
+  if (!useIsAdmin()) return null;
+  return (
+    <Section id="settings-admin" title={t.settings.admin.title} hint={t.settings.admin.hint}>
+      <Link className="btn btn--secondary btn--sm" href="/admin">
+        <ShieldCheck size={16} aria-hidden="true" />
+        {t.settings.admin.open}
+      </Link>
     </Section>
   );
 }

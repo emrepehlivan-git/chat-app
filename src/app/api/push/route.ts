@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   if (!session) return unauthorized();
   const me = session.user;
   if (!pushEnabled) return jsonError(t.errors.push.disabled, 404);
-  if (hitLimit(`push:${me.id}`, 20, 60_000)) return jsonError(t.errors.tooFast, 429);
+  if (await hitLimit(`push:${me.id}`, 20, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const parsed = pushSubscriptionSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(t.errors.push.invalidSubscription, 400);

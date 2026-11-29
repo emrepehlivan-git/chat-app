@@ -94,6 +94,13 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           <button className="btn btn--primary btn--block" disabled={mutation.isPending}>
             {copy.submit}
           </button>
+          {mode === "login" && (
+            <p className="auth__switch">
+              <Link className="link" href="/recover">
+                {t.auth.forgot}
+              </Link>
+            </p>
+          )}
           <p className="auth__switch">
             {copy.switchText}{" "}
             <Link className="link" href={copy.switchHref}>

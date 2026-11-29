@@ -20,7 +20,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!id.success) return jsonError(t.errors.invalidRequest, 400);
   if (!(await isMember(id.data, me.id))) return jsonError(t.errors.conversationNotFound, 404);
 
-  if (hitLimit(`upload:${me.id}`, 60, 60_000)) {
+  if (await hitLimit(`upload:${me.id}`, 60, 60_000)) {
     return jsonError(t.errors.attachment.tooManyUploads, 429);
   }
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BYTES) return jsonError(TOO_LARGE, 413);

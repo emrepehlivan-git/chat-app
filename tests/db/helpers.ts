@@ -56,13 +56,17 @@ export function fakeEnvelope(recipients: { userId: string; keyId: string }[], se
 }
 
 export async function send(conversationId: string, senderId: string, clientId = randomUUID()) {
-  const result = await saveMessage({
-    conversationId,
-    senderId,
-    clientId,
-    envelope: fakeEnvelope([{ userId: senderId, keyId: "k" }]),
-    attachmentIds: [],
-  });
+  // Placeholder envelope: these tests exercise storage, not the recipient check.
+  const result = await saveMessage(
+    {
+      conversationId,
+      senderId,
+      clientId,
+      envelope: fakeEnvelope([{ userId: senderId, keyId: "k" }]),
+      attachmentIds: [],
+    },
+    { verifyRecipients: false },
+  );
   if (!result) throw new Error("Message could not be saved");
   return result;
 }

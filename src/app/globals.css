@@ -1987,3 +1987,213 @@ button.bubble__reply {
   align-self: stretch;
   gap: var(--s-3);
 }
+
+/* Recovery code */
+.input--code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.recovery-code {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.recovery-code__value {
+  display: block;
+  padding: var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* Moderation */
+.admin {
+  min-height: 100dvh;
+  padding: var(--gutter);
+}
+
+.admin__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+  width: min(880px, 100%);
+  min-height: calc(100dvh - var(--gutter) * 2);
+  margin: 0 auto;
+  padding: var(--s-6) clamp(var(--s-4), 5vw, var(--s-7));
+  border-radius: var(--r-lg);
+  background: var(--sheet);
+}
+
+.admin__head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+}
+
+.admin__title {
+  font-family: var(--font-display);
+  font-size: clamp(36px, 5vw, 48px);
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: var(--tracking-display);
+}
+
+.admin__tabs {
+  display: inline-flex;
+  gap: var(--s-1);
+  padding: var(--s-1);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.admin__tab {
+  min-height: 36px;
+  padding: 0 var(--s-4);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--m-in) var(--m-ease),
+    color var(--m-in) var(--m-ease);
+}
+
+.admin__tab[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-soft);
+}
+
+.admin__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.admin-report__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.admin-report__reason {
+  margin-left: 0;
+  background: color-mix(in srgb, var(--action) 14%, transparent);
+  color: var(--action);
+}
+
+.admin-report__people {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-4);
+}
+
+.admin-report__person {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  min-width: 0;
+}
+
+.admin-report__user {
+  min-height: 0;
+  border-top: 0;
+}
+
+.admin-report__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+.admin-report__badges .role-badge {
+  margin-left: 0;
+}
+
+.admin-report__banned {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+.admin-report__note p,
+.admin-report__quote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-report__evidence summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-report__evidence ol {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin: var(--s-3) 0 0;
+  padding-left: var(--s-5);
+}
+
+.admin-report__quote {
+  padding: var(--s-2) var(--s-3);
+  border-left: 3px solid var(--line-strong);
+  background: var(--bg);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+
+.admin-report__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+@media (max-width: 479px) {
+  .admin {
+    padding: 0;
+  }
+
+  .admin__panel {
+    min-height: 100dvh;
+    padding: var(--s-5) var(--s-4);
+    border-radius: 0;
+  }
+
+  .admin-report {
+    padding: var(--s-4);
+  }
+
+  .admin-report__people {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

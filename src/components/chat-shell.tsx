@@ -16,6 +16,10 @@ import { Sidebar } from "./sidebar";
 import { t } from "@/lib/i18n";
 
 const MeContext = createContext<PublicUser | null>(null);
+const AdminContext = createContext(false);
+
+/** Whether the signed-in user is a moderator. Only decides whether to show the link; the server checks again. */
+export const useIsAdmin = () => useContext(AdminContext);
 
 export function useMe() {
   const me = useContext(MeContext);
@@ -23,7 +27,15 @@ export function useMe() {
   return me;
 }
 
-export function ChatShell({ me: initialMe, children }: { me: PublicUser; children: React.ReactNode }) {
+export function ChatShell({
+  me: initialMe,
+  isAdmin = false,
+  children,
+}: {
+  me: PublicUser;
+  isAdmin?: boolean;
+  children: React.ReactNode;
+}) {
   // Starts from the server value; changes from the cache (socket or save response) when the profile is updated.
   const { data: me = initialMe } = useQuery<PublicUser>({
     queryKey: queryKeys.me,
@@ -33,9 +45,11 @@ export function ChatShell({ me: initialMe, children }: { me: PublicUser; childre
 
   return (
     <MeContext.Provider value={me}>
-      <E2EGate user={me}>
-        <ChatApp myId={me.id}>{children}</ChatApp>
-      </E2EGate>
+      <AdminContext.Provider value={isAdmin}>
+        <E2EGate user={me}>
+          <ChatApp myId={me.id}>{children}</ChatApp>
+        </E2EGate>
+      </AdminContext.Provider>
     </MeContext.Provider>
   );
 }

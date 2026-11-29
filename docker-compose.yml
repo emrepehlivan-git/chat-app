@@ -17,6 +17,18 @@ services:
       timeout: 3s
       retries: 10
 
+  # Optional: only needed to run several app instances. Start with: docker compose --profile redis up
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis"]
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   app:
     build: .
     restart: unless-stopped
@@ -35,6 +47,8 @@ services:
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Set to redis://redis:6379 (with the redis profile) to share sockets, rate limits and presence.
+      REDIS_URL: ${REDIS_URL:-}
     volumes:
       # Encrypted attachments. If deleted, the files are gone for good.
       - uploads:/app/data

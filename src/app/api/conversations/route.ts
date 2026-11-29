@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   const me = await getCurrentUser();
   if (!me) return unauthorized();
 
-  if (hitLimit(`create-conversation:${me.id}`, 20, 10 * 60 * 1000)) {
+  if (await hitLimit(`create-conversation:${me.id}`, 20, 10 * 60 * 1000)) {
     return jsonError(t.errors.conversation.tooManyCreated, 429);
   }
 

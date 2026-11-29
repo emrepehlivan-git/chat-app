@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { userKeys } from "@/db/schema";
+import { recoveryCodes, userKeys } from "@/db/schema";
 import type { KeyBackup, KeyBundle, OwnKeyRecord } from "@/lib/types";
 
 type KeyRow = typeof userKeys.$inferSelect;
@@ -55,6 +55,11 @@ export async function publishKey(input: {
           .where(and(eq(userKeys.userId, input.userId), eq(userKeys.keyId, current.keyId)));
       }
       await tx.insert(userKeys).values(values);
+      // The recovery backup sealed the old key; the code itself keeps working for password resets.
+      await tx
+        .update(recoveryCodes)
+        .set({ keyId: null, backup: null })
+        .where(eq(recoveryCodes.userId, input.userId));
       return true;
     });
   } catch (error) {

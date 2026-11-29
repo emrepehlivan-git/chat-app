@@ -19,6 +19,7 @@ import type {
   WireMessage,
   WireMessagePage,
 } from "@/lib/types";
+import { recipientsCurrent } from "./recipients";
 import { DELETE_FOR_EVERYONE_WINDOW_MS, EDIT_WINDOW_MS, GROUP_MEMBER_MAX } from "@/lib/validation";
 
 const PAGE_SIZE = 40;
@@ -80,6 +81,16 @@ const visibleTo = (userId: string) =>
 /** Thrown when an attachment does not belong to the sender and conversation, or is already used. */
 export class AttachmentLinkError extends Error {}
 
+/** Thrown by saveMessage when the sender is no longer a member. */
+export class NotMemberError extends Error {}
+
+/** Thrown by saveMessage when the envelope does not match the members and keys in force. */
+export class StaleRecipientsError extends Error {
+  constructor(readonly memberIds: string[]) {
+    super("Envelope recipients are not current.");
+  }
+}
+
 export async function getMemberIds(conversationId: string, executor: Executor = db) {
   const rows = await executor
     .select({ userId: conversationMembers.userId })
@@ -109,8 +120,8 @@ export async function getContactIds(userId: string) {
 }
 
 /** Conversation members and their current key ids. A member without a key has keyId null. */
-export async function getMemberKeys(conversationId: string) {
-  return db
+export async function getMemberKeys(conversationId: string, executor: Executor = db) {
+  return executor
     .select({ userId: conversationMembers.userId, keyId: userKeys.keyId })
     .from(conversationMembers)
     .leftJoin(
@@ -244,17 +255,40 @@ export async function listMessages(
   };
 }
 
-export async function saveMessage({
-  attachmentIds,
-  ...input
-}: {
-  conversationId: string;
-  senderId: string;
-  clientId: string;
-  envelope: MessageEnvelope;
-  attachmentIds: string[];
-}): Promise<{ message: WireMessage; created: boolean } | null> {
+/**
+ * Saves a message. The membership and recipient check is repeated inside the transaction, so the caller's
+ * earlier check cannot go stale; `verifyRecipients: false` exists for tests with placeholder envelopes.
+ */
+export async function saveMessage(
+  {
+    attachmentIds,
+    ...input
+  }: {
+    conversationId: string;
+    senderId: string;
+    clientId: string;
+    envelope: MessageEnvelope;
+    attachmentIds: string[];
+  },
+  { verifyRecipients = true } = {},
+): Promise<{ message: WireMessage; created: boolean } | null> {
   return db.transaction(async (tx) => {
+    // Membership changes (addGroupMembers, removeGroupMember) lock the same row. Holding it here means the
+    // member list checked below is the one in force when the message gets its id: a member added in
+    // between cannot end up seeing a message that was not encrypted for them.
+    await tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.id, input.conversationId))
+      .for("update");
+    if (verifyRecipients) {
+      const members = await getMemberKeys(input.conversationId, tx);
+      if (!members.some((m) => m.userId === input.senderId)) throw new NotMemberError();
+      if (!recipientsCurrent(input.envelope, members, input.senderId)) {
+        throw new StaleRecipientsError(members.map((m) => m.userId));
+      }
+    }
+
     const inserted = await tx
       .insert(messages)
       .values(input)
@@ -348,14 +382,21 @@ export async function deleteMessageForEveryone(messageId: number, userId: string
   });
 }
 
-/** Removes the message from this user's view only. Returns null without access. */
+/**
+ * Removes the message from this user's view only. Returns null without access, including for messages from
+ * before the user joined or cleared the chat. Hiding an already hidden message is a no-op that succeeds.
+ */
 export async function hideMessage(messageId: number, userId: string) {
   const [row] = await db
     .select({ conversationId: messages.conversationId })
     .from(messages)
-    .where(eq(messages.id, messageId))
+    .innerJoin(
+      conversationMembers,
+      and(eq(conversationMembers.conversationId, messages.conversationId), eq(conversationMembers.userId, userId)),
+    )
+    .where(and(eq(messages.id, messageId), sql`${messages.id} > ${conversationMembers.clearedMessageId}`))
     .limit(1);
-  if (!row || !(await isMember(row.conversationId, userId))) return null;
+  if (!row) return null;
   await db.insert(hiddenMessages).values({ userId, messageId }).onConflictDoNothing();
   return row.conversationId;
 }
@@ -456,13 +497,18 @@ export async function createGroupConversation(userId: string, name: string, memb
       .insert(conversations)
       .values({ type: "group", name })
       .returning({ id: conversations.id });
+    // Rows inserted together would share joinedAt, and "the oldest member" (who inherits the admin role)
+    // would be picked arbitrarily. Spacing them 1 ms apart keeps the creator first and the rest in the
+    // order they were picked.
+    const base = Date.now();
     await tx
       .insert(conversationMembers)
       .values(
-        allMembers.map((id) => ({
+        allMembers.map((id, index) => ({
           conversationId: created.id,
           userId: id,
           role: id === userId ? ("admin" as const) : ("member" as const),
+          joinedAt: new Date(base + index),
         })),
       );
     return { id: created.id, memberIds: allMembers };
@@ -554,7 +600,7 @@ async function settleGroup(tx: Tx, conversationId: string) {
     .select({ userId: conversationMembers.userId, role: conversationMembers.role })
     .from(conversationMembers)
     .where(eq(conversationMembers.conversationId, conversationId))
-    .orderBy(asc(conversationMembers.joinedAt));
+    .orderBy(asc(conversationMembers.joinedAt), asc(conversationMembers.userId));
 
   if (remaining.length === 0) {
     const files = await tx
@@ -731,17 +777,30 @@ export async function getMessageMeta(messageId: number) {
   return row ?? null;
 }
 
-/** Sets, changes or (with emoji null) removes a reaction. Returns null without access to the message. */
-export async function setReaction(messageId: number, userId: string, emoji: string | null) {
+export type ReactionResult = { ok: true; conversationId: string } | { ok: false; reason: "not_found" | "blocked" };
+
+/**
+ * Sets, changes or (with emoji null) removes a reaction. In a direct conversation with a block in either
+ * direction (or with a deleted account) a new reaction is refused; removing one is still allowed.
+ */
+export async function setReaction(messageId: number, userId: string, emoji: string | null): Promise<ReactionResult> {
   const meta = await getMessageMeta(messageId);
-  if (!meta || meta.deletedAt || !(await isMember(meta.conversationId, userId))) return null;
+  if (!meta || meta.deletedAt || !(await isMember(meta.conversationId, userId))) return { ok: false, reason: "not_found" };
   // Hidden or cleared messages cannot be reacted to.
   const [visible] = await db
     .select({ id: messages.id })
     .from(messages)
     .where(and(eq(messages.id, messageId), visibleTo(userId)))
     .limit(1);
-  if (!visible) return null;
+  if (!visible) return { ok: false, reason: "not_found" };
+
+  if (emoji !== null) {
+    const info = await getConversationInfo(meta.conversationId);
+    if (info?.type === "direct") {
+      const others = (await getMemberIds(meta.conversationId)).filter((id) => id !== userId);
+      if (others.length === 0 || (await blockedAmong(userId, others)).size > 0) return { ok: false, reason: "blocked" };
+    }
+  }
 
   if (emoji === null) {
     await db
@@ -756,5 +815,34 @@ export async function setReaction(messageId: number, userId: string, emoji: stri
         set: { emoji, createdAt: new Date() },
       });
   }
-  return meta.conversationId;
+  return { ok: true, conversationId: meta.conversationId };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Attachments
+
+/**
+ * The attachment's size if this user may download it: an unsent upload only by its uploader, a sent one
+ * only by members who can see its message (not later joiners, not after "clear chat" or "delete for me").
+ */
+export async function readableAttachmentSize(attachmentId: string, userId: string) {
+  const [row] = await db
+    .select({ sizeBytes: attachments.sizeBytes })
+    .from(attachments)
+    .innerJoin(
+      conversationMembers,
+      and(eq(conversationMembers.conversationId, attachments.conversationId), eq(conversationMembers.userId, userId)),
+    )
+    .leftJoin(messages, eq(messages.id, attachments.messageId))
+    .where(
+      and(
+        eq(attachments.id, attachmentId),
+        or(
+          and(isNull(attachments.messageId), eq(attachments.uploaderId, userId)),
+          and(isNotNull(attachments.messageId), visibleTo(userId)),
+        ),
+      ),
+    )
+    .limit(1);
+  return row?.sizeBytes ?? null;
 }

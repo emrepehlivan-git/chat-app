@@ -21,7 +21,7 @@ const schema = z.object({
  */
 export async function POST(request: Request) {
   const ip = (await headers()).get(CLIENT_IP_HEADER) ?? "unknown";
-  if (hitLimit(`client-error:${ip}`, 20, 60_000)) return new NextResponse(null, { status: 429 });
+  if (await hitLimit(`client-error:${ip}`, 20, 60_000)) return new NextResponse(null, { status: 429 });
 
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return new NextResponse(null, { status: 400 });

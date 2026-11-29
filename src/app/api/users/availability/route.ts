@@ -11,7 +11,7 @@ import { usernameSchema } from "@/lib/validation";
 export async function GET(request: Request) {
   const me = await getCurrentUser();
   if (!me) return unauthorized();
-  if (hitLimit(`username-check:${me.id}`, 60, 60_000)) {
+  if (await hitLimit(`username-check:${me.id}`, 60, 60_000)) {
     return jsonError(t.errors.tooManyAttemptsWait, 429);
   }
 

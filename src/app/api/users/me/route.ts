@@ -1,17 +1,16 @@
-import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { accounts, attachments, conversationMembers, messages, sessions, userKeys, users } from "@/db/schema";
+import { accounts, sessions, userKeys, users } from "@/db/schema";
 import { jsonError, unauthorized } from "@/lib/auth";
 import { t } from "@/lib/i18n";
 import { auth, syntheticEmail, toPublicUser, verifyAccountPassword } from "@/lib/better-auth";
 import { hitLimit, resetLimit } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
 import { deleteAccountSchema, updateProfileSchema } from "@/lib/validation";
-import { removeAttachmentFiles } from "@/server/attachment-store";
-import { getContactIds, settleConversationsAfterLeave } from "@/server/chat-service";
-import { emitConversationUpdated } from "@/server/conversation-events";
+import { deleteAccount } from "@/server/account-service";
+import { getContactIds } from "@/server/chat-service";
 import { getIO, sessionRoom, userRoom } from "@/server/io";
 import { getOwnKey } from "@/server/key-service";
 
@@ -31,7 +30,7 @@ export async function PATCH(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) return unauthorized();
   const me = toPublicUser(session.user);
-  if (hitLimit(`profile:${me.id}`, 20, 60_000)) return jsonError(t.errors.tooFast, 429);
+  if (await hitLimit(`profile:${me.id}`, 20, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const parsed = updateProfileSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -44,13 +43,13 @@ export async function PATCH(request: Request) {
   let passwordHash: string | undefined;
   if (newPassword) {
     const limitKey = `password:${me.id}`;
-    if (hitLimit(limitKey, 10, 15 * 60 * 1000)) {
+    if (await hitLimit(limitKey, 10, 15 * 60 * 1000)) {
       return jsonError(t.errors.tooManyAttempts15m, 429, "currentPassword");
     }
     const { password } = await auth.$context;
     const valid = await verifyAccountPassword(me.id, currentPassword ?? "");
     if (!valid) return jsonError(t.errors.wrongCurrentPassword, 400, "currentPassword");
-    resetLimit(limitKey);
+    await resetLimit(limitKey);
     passwordHash = await password.hash(newPassword);
 
     // If the backup stayed on the old password, new devices could not open messages; both change together.
@@ -114,10 +113,7 @@ export async function PATCH(request: Request) {
   return NextResponse.json({ user });
 }
 
-/**
- * Permanently deletes the account: sessions, keys, memberships, sent messages and attachments.
- * Other members' messages remain; conversations left with no one and emptied groups are deleted too.
- */
+/** Permanently deletes the account after password confirmation (see deleteAccount). */
 export async function DELETE(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) return unauthorized();
@@ -127,56 +123,17 @@ export async function DELETE(request: Request) {
   if (!parsed.success) return jsonError(t.errors.enterPassword, 400, "password");
 
   const limitKey = `delete-account:${me.id}`;
-  if (hitLimit(limitKey, 5, 15 * 60 * 1000)) {
+  if (await hitLimit(limitKey, 5, 15 * 60 * 1000)) {
     return jsonError(t.errors.tooManyAttempts15m, 429, "password");
   }
   if (!(await verifyAccountPassword(me.id, parsed.data.password))) {
     return jsonError(t.errors.wrongPassword, 400, "password");
   }
-  resetLimit(limitKey);
+  await resetLimit(limitKey);
 
-  const [memberships, contactIds, files] = await Promise.all([
-    db
-      .select({ conversationId: conversationMembers.conversationId })
-      .from(conversationMembers)
-      .where(eq(conversationMembers.userId, me.id)),
-    getContactIds(me.id),
-    db
-      .select({ id: attachments.id })
-      .from(attachments)
-      .where(
-        or(
-          eq(attachments.uploaderId, me.id),
-          inArray(
-            attachments.messageId,
-            db.select({ id: messages.id }).from(messages).where(eq(messages.senderId, me.id)),
-          ),
-        ),
-      ),
-  ]);
-
-  // Everything else (sessions, messages, attachments, reactions, blocks) goes with the foreign keys.
-  // Groups are settled in the same transaction, so a failure cannot leave a group without an admin.
-  const settled = await db.transaction(async (tx) => {
-    await tx.delete(users).where(eq(users.id, me.id));
-    return settleConversationsAfterLeave(
-      tx,
-      memberships.map((m) => m.conversationId),
-    );
-  });
-
-  const io = getIO();
-  io?.in(userRoom(me.id)).disconnectSockets(true);
-  if (contactIds.length > 0) {
-    io?.to(contactIds.map(userRoom)).emit("presence:update", { userId: me.id, online: false });
-  }
-
-  for (const result of settled) {
-    if (!result.deleted) emitConversationUpdated(result.conversationId, result.memberIds);
-  }
-  await removeAttachmentFiles([...files.map((f) => f.id), ...settled.flatMap((r) => r.attachmentIds)]);
-
-  logger.info("Account deleted", { userId: me.id, conversations: memberships.length, files: files.length });
+  const result = await deleteAccount(me.id);
+  if (!result) return unauthorized();
+  logger.info("Account deleted", { userId: me.id, ...result });
 
   const response = NextResponse.json({ ok: true });
   for (const name of ["chat.session_token", "__Secure-chat.session_token", "chat.session_data", "__Secure-chat.session_data"]) {

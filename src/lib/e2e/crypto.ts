@@ -27,8 +27,8 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 type Bytes = Uint8Array<ArrayBuffer>;
 
-const utf8 = (text: string): Bytes => encoder.encode(text) as Bytes;
-const randomBytes = (length: number): Bytes => crypto.getRandomValues(new Uint8Array(length));
+export const utf8 = (text: string): Bytes => encoder.encode(text) as Bytes;
+export const randomBytes = (length: number): Bytes => crypto.getRandomValues(new Uint8Array(length));
 
 export function toBase64(bytes: ArrayBuffer | Uint8Array) {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -84,7 +84,7 @@ export async function isValidBundle(bundle: PublicBundle) {
   }
 }
 
-async function deriveAesKey(secret: Bytes, salt: Bytes, info: string) {
+export async function deriveAesKey(secret: Bytes, salt: Bytes, info: string) {
   const material = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt, info: utf8(info) },
@@ -105,7 +105,7 @@ async function importPrivateKeys(jwk: { encryption: JsonWebKey; signing: JsonWeb
   return { encryptionPrivate, signingPrivate };
 }
 
-type PrivateJwk = { encryption: JsonWebKey; signing: JsonWebKey };
+export type PrivateJwk = { encryption: JsonWebKey; signing: JsonWebKey };
 
 async function deriveBackupKey(password: string, salt: Bytes, iterations: number) {
   const material = await crypto.subtle.importKey("raw", utf8(password.normalize("NFC")), "PBKDF2", false, [
@@ -120,7 +120,7 @@ async function deriveBackupKey(password: string, salt: Bytes, iterations: number
   );
 }
 
-async function sealBackup(jwk: PrivateJwk, userId: string, keyId: string, password: string): Promise<KeyBackup> {
+export async function sealBackup(jwk: PrivateJwk, userId: string, keyId: string, password: string): Promise<KeyBackup> {
   const salt = randomBytes(32);
   const iv = randomBytes(12);
   const backupKey = await deriveBackupKey(password, salt, PBKDF2_ITERATIONS);
@@ -139,7 +139,7 @@ async function sealBackup(jwk: PrivateJwk, userId: string, keyId: string, passwo
 }
 
 /** Returns null if the password is wrong. */
-async function openBackup(bundle: PublicBundle, backup: KeyBackup, password: string): Promise<PrivateJwk | null> {
+export async function openBackup(bundle: PublicBundle, backup: KeyBackup, password: string): Promise<PrivateJwk | null> {
   if (backup.v !== BACKUP_VERSION || !backup.iterations) return null;
   try {
     const backupKey = await deriveBackupKey(password, fromBase64(backup.salt), backup.iterations);
@@ -188,15 +188,22 @@ export async function restoreIdentity(
 ): Promise<Identity | null> {
   if (!(await isValidBundle(bundle))) return null;
   const jwk = await openBackup(bundle, backup, password);
-  if (!jwk) return null;
+  return jwk && identityFromJwk(bundle, jwk);
+}
+
+/**
+ * Turns private keys into an identity after checking them against the published bundle: the server must
+ * not hand us someone else's backup, so the private keys' public halves must match the published ones.
+ */
+export async function identityFromJwk(bundle: PublicBundle, jwk: PrivateJwk): Promise<Identity | null> {
   try {
-    // The server must not hand us someone else's backup: the private key's public half must match the published one.
     const publicOf = async (key: JsonWebKey, algorithm: typeof ECDH | typeof ECDSA, usages: KeyUsage[]) => {
       const { d: _private, key_ops: _ops, ...publicJwk } = key;
       const imported = await crypto.subtle.importKey("jwk", publicJwk, algorithm, true, usages);
       return toBase64(await crypto.subtle.exportKey("raw", imported));
     };
     if (
+      !(await isValidBundle(bundle)) ||
       (await publicOf(jwk.encryption, ECDH, [])) !== bundle.encryptionKey ||
       (await publicOf(jwk.signing, ECDSA, ["verify"])) !== bundle.signingKey
     ) {

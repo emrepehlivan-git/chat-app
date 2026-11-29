@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { KeyBackup, MessageEnvelope } from "@/lib/types";
+import type { KeyBackup, MessageEnvelope, RecoveryBackup } from "@/lib/types";
 import {
   bigint,
   bigserial,
@@ -17,18 +17,30 @@ import {
 } from "drizzle-orm/pg-core";
 
 // Better Auth manages the users, sessions, accounts and verifications tables (src/lib/better-auth.ts).
-export const users = pgTable("users", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  username: text("username").notNull().unique(),
-  displayUsername: text("display_username"),
-  displayName: text("display_name").notNull(),
-  // Better Auth requires an email; the app never uses it and derives it from the username.
-  email: text("email").notNull().unique(),
-  emailVerified: boolean("email_verified").notNull().default(false),
-  image: text("image"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    username: text("username").notNull().unique(),
+    displayUsername: text("display_username"),
+    displayName: text("display_name").notNull(),
+    // Better Auth requires an email; the app never uses it and derives it from the username.
+    email: text("email").notNull().unique(),
+    emailVerified: boolean("email_verified").notNull().default(false),
+    image: text("image"),
+    // Moderators: may open /admin and act on reports. Granted with `npm run admin:grant -- <username>`.
+    isAdmin: boolean("is_admin").notNull().default(false),
+    // A banned account cannot sign in; its sessions are revoked when the ban is applied.
+    bannedAt: timestamp("banned_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  // User search matches anywhere in the name (ILIKE '%q%'); a btree index cannot serve that, a trigram one can.
+  (t) => [
+    index("users_username_trgm_idx").using("gin", sql`${t.username} gin_trgm_ops`),
+    index("users_display_name_trgm_idx").using("gin", sql`${t.displayName} gin_trgm_ops`),
+  ],
+);
 
 export const sessions = pgTable(
   "sessions",
@@ -264,8 +276,13 @@ export const userReports = pgTable(
     evidence: jsonb("evidence").$type<{ messageId: number; senderId: string; text: string; createdAt: string }[]>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedById: uuid("resolved_by_id").references(() => users.id, { onDelete: "set null" }),
   },
-  (t) => [index("user_reports_reported_idx").on(t.reportedId, t.createdAt)],
+  (t) => [
+    index("user_reports_reported_idx").on(t.reportedId, t.createdAt),
+    // The admin list shows open reports first, newest first.
+    index("user_reports_open_idx").on(t.createdAt.desc()).where(sql`${t.resolvedAt} is null`),
+  ],
 );
 
 // Web Push subscriptions. Notifications carry no message content, only who it is from.
@@ -287,3 +304,16 @@ export const pushSubscriptions = pgTable(
   },
   (t) => [index("push_subscriptions_user_idx").on(t.userId)],
 );
+
+// A recovery code resets a forgotten password and reopens the encryption key. The code never reaches the
+// server: the browser derives a verifier (stored here hashed) and a separate key that seals a copy of the
+// private keys (backup). The backup belongs to one key; when the key changes it is dropped.
+export const recoveryCodes = pgTable("recovery_codes", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  verifierHash: text("verifier_hash").notNull(),
+  keyId: text("key_id"),
+  backup: jsonb("backup").$type<RecoveryBackup>(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

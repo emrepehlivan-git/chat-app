@@ -23,7 +23,7 @@ export async function DELETE(_request: Request, context: Context) {
 
   const guard = await requireGroup(params.id, me, { admin: !leaving });
   if ("error" in guard) return guard.error;
-  if (hitLimit(`group-edit:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
+  if (await hitLimit(`group-edit:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const result = await removeGroupMember(guard.conversationId, target.data);
   if (!result) return jsonError(t.errors.group.notMember, 404);
@@ -49,7 +49,7 @@ export async function PATCH(request: Request, context: Context) {
 
   const guard = await requireGroup(params.id, me, { admin: true });
   if ("error" in guard) return guard.error;
-  if (hitLimit(`group-edit:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
+  if (await hitLimit(`group-edit:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const parsed = memberRoleSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(t.errors.invalidRequest, 400);

@@ -20,7 +20,7 @@ const bodySchema = z.object({ userId: z.uuid() });
 export async function POST(request: Request) {
   const me = await getCurrentUser();
   if (!me) return unauthorized();
-  if (hitLimit(`block:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
+  if (await hitLimit(`block:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(t.errors.invalidRequest, 400);

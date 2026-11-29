@@ -11,3 +11,6 @@ skills-lock.json
 README.md
 Dockerfile
 docker-compose.yml
+test-results
+playwright-report
+tests

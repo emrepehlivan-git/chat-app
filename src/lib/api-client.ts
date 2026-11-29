@@ -1,10 +1,13 @@
 import { t } from "./i18n";
 import type {
+  AdminReportPage,
   KeyBackup,
   KeyBundle,
   MemberRole,
   OwnKeyRecord,
   PublicUser,
+  RecoveryBackup,
+  RecoveryStatus,
   ReportReason,
   SessionInfo,
   WireConversationSummary,
@@ -137,6 +140,28 @@ export const api = {
   revokeSession: (id: string) => del<{ ok: true }>(`/api/sessions/${id}`),
   revokeOtherSessions: () => del<{ revoked: number }>("/api/sessions"),
   deleteAccount: (password: string) => del<{ ok: true }>("/api/users/me", { password }),
+
+  recoveryStatus: () => request<RecoveryStatus>("/api/recovery"),
+  setRecovery: (body: { password: string; verifier: string; keyId?: string; backup?: RecoveryBackup }) =>
+    post<{ ok: true; coversCurrentKey: boolean }>("/api/recovery", body),
+  recoveryChallenge: (body: { username: string; verifier: string }) =>
+    post<{ key: Omit<KeyBundle, "current"> | null; backup: RecoveryBackup | null }>("/api/recovery/challenge", body),
+  recoveryReset: (body: {
+    username: string;
+    verifier: string;
+    newPassword: string;
+    keyBackup?: { keyId: string; backup: KeyBackup };
+  }) => post<{ ok: true; keyKept: boolean }>("/api/recovery/reset", body),
+
+  adminReports: (status: "open" | "resolved", before?: string) => {
+    const params = new URLSearchParams({ status });
+    if (before) params.set("before", before);
+    return request<AdminReportPage>(`/api/admin/reports?${params}`);
+  },
+  adminSetResolved: (reportId: string, resolved: boolean) =>
+    patch<{ ok: true }>(`/api/admin/reports/${reportId}`, { resolved }),
+  adminSetBanned: (userId: string, banned: boolean) => patch<{ ok: true }>(`/api/admin/users/${userId}`, { banned }),
+  adminDeleteUser: (userId: string) => del<{ ok: true }>(`/api/admin/users/${userId}`),
 
   pushConfig: () => request<{ enabled: boolean; publicKey: string | null }>("/api/push"),
   pushSubscribe: (subscription: PushSubscriptionJSON) => post<{ ok: true }>("/api/push", subscription),

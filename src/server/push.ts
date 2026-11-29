@@ -3,7 +3,7 @@ import webpush from "web-push";
 import { db } from "@/db";
 import { pushSubscriptions } from "@/db/schema";
 import { logger } from "@/lib/logger";
-import { isOnline } from "./presence";
+import { onlineAmong } from "./presence";
 
 const log = logger.child("push");
 
@@ -45,7 +45,8 @@ export async function removeSubscription(userId: string, endpoint: string) {
 /** Sends to users with no open connection; a browser with an open tab shows the notification itself. */
 export async function notifyOffline(userIds: string[], payload: PushPayload) {
   if (!pushEnabled) return;
-  const targets = userIds.filter((id) => !isOnline(id));
+  const online = await onlineAmong(userIds);
+  const targets = userIds.filter((id) => !online.has(id));
   if (targets.length === 0) return;
 
   const subscriptions = await db.select().from(pushSubscriptions).where(inArray(pushSubscriptions.userId, targets));

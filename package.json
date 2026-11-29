@@ -5,17 +5,20 @@
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=.env --clear-screen=false server.ts",
     "build": "next build && npm run build:server",
-    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --tsconfig=tsconfig.json --outfile=dist/server.mjs",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --tsconfig=tsconfig.json --outfile=dist/server.mjs && esbuild scripts/admin.ts --bundle --platform=node --format=esm --packages=external --tsconfig=tsconfig.json --outfile=dist/admin.mjs",
     "start": "NODE_ENV=production node --env-file-if-exists=.env dist/server.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/lib/e2e/crypto.test.ts tests/unit/*.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
+    "admin": "tsx --env-file-if-exists=.env scripts/admin.ts",
     "test:db": "tsx --test --test-concurrency=1 tests/db/*.test.ts",
+    "test:e2e": "playwright test",
     "lint": "eslint .",
     "prepare": "husky"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "^22.20.5",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
@@ -30,9 +33,11 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@socket.io/redis-adapter": "^8.3.0",
     "@tanstack/react-query": "^5.106.1",
     "better-auth": "^1.7.18",
     "drizzle-orm": "^0.45.4",
+    "ioredis": "^6.1.0",
     "lucide-react": "^1.69.0",
     "next": "^16.4.5",
     "pg": "^8.23.1",

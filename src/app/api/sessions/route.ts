@@ -43,7 +43,7 @@ export async function GET() {
 export async function DELETE() {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) return unauthorized();
-  if (hitLimit(`sessions:${session.user.id}`, 20, 60_000)) return jsonError(t.errors.tooFast, 429);
+  if (await hitLimit(`sessions:${session.user.id}`, 20, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const revoked = await db
     .delete(sessions)

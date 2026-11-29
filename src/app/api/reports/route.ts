@@ -17,7 +17,7 @@ import { blockUser, getMemberIds } from "@/server/chat-service";
 export async function POST(request: Request) {
   const me = await getCurrentUser();
   if (!me) return unauthorized();
-  if (hitLimit(`report:${me.id}`, 10, 60 * 60 * 1000)) {
+  if (await hitLimit(`report:${me.id}`, 10, 60 * 60 * 1000)) {
     return jsonError(t.errors.report.tooMany, 429);
   }
 

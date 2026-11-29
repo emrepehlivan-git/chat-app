@@ -1,5 +1,5 @@
 import { createWriteStream } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -92,4 +92,47 @@ export async function purgeOrphanAttachments() {
     .returning({ id: attachments.id });
   await removeAttachmentFiles(removed.map((r) => r.id));
   if (removed.length > 0) logger.info("Orphaned attachments purged", { count: removed.length });
+}
+
+const UUID_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A file this young may belong to an upload whose row is being written right now. */
+const STRAY_MIN_AGE_MS = 60 * 60 * 1000;
+const LOOKUP_BATCH = 500;
+
+/**
+ * Deletes files on disk that have no row: left by a crash between writing the file and inserting the row,
+ * by an interrupted upload (.part), or by an upload that raced an account deletion. Returns the count.
+ */
+export async function purgeStrayFiles(now = Date.now()) {
+  const dir = uploadDir();
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
+
+  const candidates: string[] = [];
+  for (const name of names) {
+    const isPart = name.endsWith(".part") && UUID_FILE.test(name.slice(0, -5));
+    if (!isPart && !UUID_FILE.test(name)) continue; // Not ours; never touch it.
+    const info = await stat(path.join(dir, name)).catch(() => null);
+    if (!info?.isFile() || now - info.mtimeMs < (isPart ? UNLINKED_TTL_MS : STRAY_MIN_AGE_MS)) continue;
+    candidates.push(name);
+  }
+
+  const parts = candidates.filter((name) => name.endsWith(".part"));
+  const ids = candidates.filter((name) => !name.endsWith(".part"));
+  const stray = [...parts];
+  for (let i = 0; i < ids.length; i += LOOKUP_BATCH) {
+    const batch = ids.slice(i, i + LOOKUP_BATCH);
+    const known = await db.select({ id: attachments.id }).from(attachments).where(inArray(attachments.id, batch));
+    const knownIds = new Set(known.map((row) => row.id));
+    stray.push(...batch.filter((id) => !knownIds.has(id)));
+  }
+
+  await Promise.allSettled(stray.map((name) => rm(path.join(dir, name), { force: true })));
+  if (stray.length > 0) logger.info("Stray attachment files purged", { count: stray.length });
+  return stray.length;
 }

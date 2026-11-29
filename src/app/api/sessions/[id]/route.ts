@@ -15,7 +15,7 @@ import { getIO, sessionRoom } from "@/server/io";
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) return unauthorized();
-  if (hitLimit(`sessions:${session.user.id}`, 20, 60_000)) return jsonError(t.errors.tooFast, 429);
+  if (await hitLimit(`sessions:${session.user.id}`, 20, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const id = z.uuid().safeParse((await context.params).id);
   if (!id.success) return jsonError(t.errors.invalidRequest, 400);

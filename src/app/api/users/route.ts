@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   if (!me) return unauthorized();
 
   // The search box sends a (debounced) request per keystroke; the limit only stops bulk scraping.
-  if (hitLimit(`user-search:${me.id}`, 60, 60_000)) {
+  if (await hitLimit(`user-search:${me.id}`, 60, 60_000)) {
     return jsonError(t.errors.tooManySearches, 429);
   }
 

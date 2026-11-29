@@ -3,8 +3,10 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import next from "next";
 import { db, pool } from "@/db";
 import { logger } from "@/lib/logger";
-import { purgeOrphanAttachments } from "@/server/attachment-store";
+import { purgeOrphanAttachments, purgeStrayFiles } from "@/server/attachment-store";
 import { stampClientIp } from "@/server/client-ip";
+import { startPresenceHeartbeat } from "@/server/presence";
+import { closeRedis, redisUrl } from "@/server/redis";
 import { createSocketServer } from "@/server/socket";
 
 const dev = process.env.NODE_ENV !== "production";
@@ -20,9 +22,11 @@ async function main() {
   await migrate(db, { migrationsFolder: "./drizzle" });
   log.info("Migrations applied");
 
-  // Uploads that were never sent must not pile up on disk.
-  const sweep = () =>
-    purgeOrphanAttachments().catch((error) => log.error("Failed to purge orphaned attachments", { err: error }));
+  // Uploads that were never sent, and files whose row is gone, must not pile up on disk.
+  const sweep = async () => {
+    await purgeOrphanAttachments().catch((error) => log.error("Failed to purge orphaned attachments", { err: error }));
+    await purgeStrayFiles().catch((error) => log.error("Failed to purge stray attachment files", { err: error }));
+  };
   void sweep();
   setInterval(sweep, 60 * 60 * 1000).unref();
 
@@ -56,9 +60,13 @@ async function main() {
   });
 
   const io = createSocketServer(httpServer);
+  const stopPresence = startPresenceHeartbeat();
 
   httpServer.listen(port, hostname, () => {
-    log.info(`Server ready: http://localhost:${port}`, { mode: dev ? "development" : "production" });
+    log.info(`Server ready: http://localhost:${port}`, {
+      mode: dev ? "development" : "production",
+      redis: Boolean(redisUrl()),
+    });
   });
 
   let closing = false;
@@ -68,6 +76,8 @@ async function main() {
     log.info("Shutting down", { signal });
     // io.close() also closes the HTTP server.
     io.close(async () => {
+      await stopPresence();
+      await closeRedis();
       await pool.end();
       process.exit(0);
     });

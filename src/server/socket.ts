@@ -1,4 +1,5 @@
 import type { Server as HttpServer } from "node:http";
+import { createAdapter } from "@socket.io/redis-adapter";
 import { Server } from "socket.io";
 import { auth, toPublicUser } from "@/lib/better-auth";
 import { t } from "@/lib/i18n";
@@ -19,6 +20,8 @@ import { removeAttachmentFiles } from "./attachment-store";
 import {
   AttachmentLinkError,
   blockedAmong,
+  NotMemberError,
+  StaleRecipientsError,
   clearConversation,
   deleteMessageForEveryone,
   editMessage,
@@ -37,6 +40,7 @@ import { resolveClientIp } from "./client-ip";
 import { recipientsCurrent } from "./recipients";
 import { type ChatServer, sessionRoom, setIO, userRoom } from "./io";
 import { connect, disconnect, presenceAudience, presenceSnapshot } from "./presence";
+import { duplicateRedis, getRedis } from "./redis";
 import { notifyOffline } from "./push";
 
 const log = logger.child("socket");
@@ -86,9 +90,17 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
     },
   });
 
+  // With Redis, rooms span every instance: an emit or disconnectSockets() on one reaches sockets on all.
+  const pub = getRedis();
+  const sub = duplicateRedis();
+  if (pub && sub) {
+    io.adapter(createAdapter(pub, sub, { key: "chat:socket.io" }));
+    log.info("Socket.IO Redis adapter enabled");
+  }
+
   io.use(async (socket, next) => {
     const ip = resolveClientIp(socket.request);
-    if (hitLimit(`socket-connect:${ip}`, 60, 60_000)) return next(new Error("rate_limited"));
+    if (await hitLimit(`socket-connect:${ip}`, 60, 60_000)) return next(new Error("rate_limited"));
     try {
       // A socket response cannot set cookies; leave session renewal to REST requests so cookie and row stay in sync.
       const session = await auth.api.getSession({
@@ -119,20 +131,23 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         .then((ids) => socket.emit("presence:snapshot", ids))
         .catch((error) => log.error("Failed to send presence snapshot", { err: error, userId: user.id }));
 
-    const cameOnline = connect(user.id);
-    void sendSnapshot();
-    if (cameOnline) {
-      announcePresence(user.id, true).catch((error) => log.error("Failed to broadcast online status", { err: error }));
-    }
-
+    // Registered before any await, so a disconnect during the presence write is not missed.
+    const connected = connect(user.id);
     socket.on("disconnect", () => {
-      if (disconnect(user.id)) {
-        announcePresence(user.id, false).catch((error) => log.error("Failed to broadcast offline status", { err: error }));
-      }
+      void connected
+        .then(() => disconnect(user.id))
+        .then((wentOffline) => (wentOffline ? announcePresence(user.id, false) : undefined))
+        .catch((error) => log.error("Failed to broadcast offline status", { err: error }));
     });
+    void connected
+      .then((cameOnline) => {
+        void sendSnapshot();
+        return cameOnline ? announcePresence(user.id, true) : undefined;
+      })
+      .catch((error) => log.error("Failed to broadcast online status", { err: error }));
 
-    socket.on("presence:sync", () => {
-      if (hitLimit(`presence-sync:${socket.id}`, 10, 10_000)) return;
+    socket.on("presence:sync", async () => {
+      if (await hitLimit(`presence-sync:${socket.id}`, 10, 10_000)) return;
       void sendSnapshot();
     });
 
@@ -148,7 +163,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       try {
         const parsed = sendMessageSchema.safeParse(payload);
         if (!parsed.success) return ack({ ok: false, error: t.errors.message.invalid });
-        if (hitLimit(`send:${user.id}`, 30, 10_000)) {
+        if (await hitLimit(`send:${user.id}`, 30, 10_000)) {
           return ack({ ok: false, error: t.errors.message.sendTooFast });
         }
 
@@ -178,6 +193,11 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         if (error instanceof AttachmentLinkError) {
           return ack({ ok: false, error: t.errors.message.attachmentsMissing });
         }
+        // The members or their keys changed between the first check and the transaction.
+        if (error instanceof StaleRecipientsError) {
+          return ack({ ok: false, code: "stale_keys", error: t.errors.message.staleKeys, memberIds: error.memberIds });
+        }
+        if (error instanceof NotMemberError) return ack({ ok: false, error: t.errors.noAccess });
         log.error("Failed to send message", { err: error, userId: user.id });
         ack({ ok: false, error: t.errors.message.sendFailed });
       }
@@ -188,7 +208,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       try {
         const parsed = editMessageSchema.safeParse(payload);
         if (!parsed.success) return ack({ ok: false, error: t.errors.invalidRequest });
-        if (hitLimit(`edit:${user.id}`, 20, 10_000)) {
+        if (await hitLimit(`edit:${user.id}`, 20, 10_000)) {
           return ack({ ok: false, error: t.errors.tooFastWait });
         }
         const { messageId, envelope } = parsed.data;
@@ -236,12 +256,18 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       try {
         const parsed = reactSchema.safeParse(payload);
         if (!parsed.success) return ack({ ok: false, error: t.errors.invalidRequest });
-        if (hitLimit(`react:${user.id}`, 30, 10_000)) {
+        if (await hitLimit(`react:${user.id}`, 30, 10_000)) {
           return ack({ ok: false, error: t.errors.tooFastWait });
         }
         const { messageId, emoji } = parsed.data;
-        const conversationId = await setReaction(messageId, user.id, emoji);
-        if (!conversationId) return ack({ ok: false, error: t.errors.messageNotFound });
+        const result = await setReaction(messageId, user.id, emoji);
+        if (!result.ok) {
+          return ack({
+            ok: false,
+            error: result.reason === "blocked" ? t.errors.message.blocked : t.errors.messageNotFound,
+          });
+        }
+        const { conversationId } = result;
         ack({ ok: true });
         const audience = await getMessageAudience(conversationId, messageId);
         io.to(audience.map((m) => userRoom(m.userId))).emit("message:reaction", { conversationId, messageId, userId: user.id, emoji });
@@ -256,7 +282,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       try {
         const parsed = deleteMessageSchema.safeParse(payload);
         if (!parsed.success) return ack({ ok: false, error: t.errors.invalidRequest });
-        if (hitLimit(`delete:${user.id}`, 30, 10_000)) {
+        if (await hitLimit(`delete:${user.id}`, 30, 10_000)) {
           return ack({ ok: false, error: t.errors.message.deleteTooFast });
         }
         const { messageId, scope } = parsed.data;
@@ -297,7 +323,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       try {
         const parsed = clearConversationSchema.safeParse(payload);
         if (!parsed.success) return ack({ ok: false, error: t.errors.invalidRequest });
-        if (hitLimit(`clear:${user.id}`, 10, 10_000)) {
+        if (await hitLimit(`clear:${user.id}`, 10, 10_000)) {
           return ack({ ok: false, error: t.errors.tooFastWait });
         }
         const { conversationId, hidden } = parsed.data;
@@ -314,7 +340,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
 
     socket.on("typing", async (payload) => {
       const parsed = typingSchema.safeParse(payload);
-      if (!parsed.success || hitLimit(`typing:${socket.id}`, 20, 10_000)) return;
+      if (!parsed.success || (await hitLimit(`typing:${socket.id}`, 20, 10_000))) return;
       try {
         const { conversationId, isTyping } = parsed.data;
         const memberIds = await getMemberIds(conversationId);

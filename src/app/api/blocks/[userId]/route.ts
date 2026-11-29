@@ -9,7 +9,7 @@ import { unblockUser } from "@/server/chat-service";
 export async function DELETE(_request: Request, context: { params: Promise<{ userId: string }> }) {
   const me = await getCurrentUser();
   if (!me) return unauthorized();
-  if (hitLimit(`block:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
+  if (await hitLimit(`block:${me.id}`, 30, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const userId = z.uuid().safeParse((await context.params).userId);
   if (!userId.success) return jsonError(t.errors.invalidRequest, 400);

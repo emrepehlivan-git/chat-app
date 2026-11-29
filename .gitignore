@@ -12,3 +12,7 @@ next-env.d.ts
 .claude/skills/
 .claude/settings.local.json
 .taste-skill/
+
+# Playwright output
+/test-results/
+/playwright-report/
