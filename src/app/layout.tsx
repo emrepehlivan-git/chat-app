@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Hanken_Grotesk, Instrument_Serif } from "next/font/google";
+import { connection } from "next/server";
 import { Providers } from "@/components/providers";
 import "./globals.css";
 
@@ -29,7 +30,9 @@ export const viewport: Viewport = {
   themeColor: "#2f5d52",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // CSP nonce'u istek başına üretilir (src/proxy.ts); statik önceden render edilen sayfa nonce taşıyamaz.
+  await connection();
   return (
     <html lang="tr" className={`${body.variable} ${serif.variable}`}>
       <body>

@@ -8,7 +8,12 @@ type Db = NodePgDatabase<typeof schema>;
 const store = globalThis as unknown as { __chatDb?: Db; __chatPool?: Pool };
 
 export const pool =
-  store.__chatPool ?? new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
+  store.__chatPool ?? new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 10,
+    // Havuz doluysa istek sonsuza kadar beklemesin; hata dönsün ve günlüğe düşsün.
+    connectionTimeoutMillis: 10_000,
+  });
 export const db: Db = store.__chatDb ?? drizzle({ client: pool, schema });
 
 store.__chatPool = pool;

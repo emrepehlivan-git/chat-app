@@ -30,6 +30,7 @@ export async function PATCH(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) return unauthorized();
   const me = toPublicUser(session.user);
+  if (hitLimit(`profile:${me.id}`, 20, 60_000)) return jsonError("Çok hızlı işlem yapıyorsunuz.", 429);
 
   const parsed = updateProfileSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -154,7 +155,14 @@ export async function DELETE(request: Request) {
   ]);
 
   // Kalan her şey (oturumlar, mesajlar, ekler, tepkiler, engeller) yabancı anahtarlarla birlikte silinir.
-  await db.delete(users).where(eq(users.id, me.id));
+  // Gruplar aynı transaction'da toparlanır; arada hata olursa hesap silinmiş ama grup yöneticisiz kalmaz.
+  const settled = await db.transaction(async (tx) => {
+    await tx.delete(users).where(eq(users.id, me.id));
+    return settleConversationsAfterLeave(
+      tx,
+      memberships.map((m) => m.conversationId),
+    );
+  });
 
   const io = getIO();
   io?.in(userRoom(me.id)).disconnectSockets(true);
@@ -162,7 +170,6 @@ export async function DELETE(request: Request) {
     io?.to(contactIds.map(userRoom)).emit("presence:update", { userId: me.id, online: false });
   }
 
-  const settled = await settleConversationsAfterLeave(memberships.map((m) => m.conversationId));
   for (const result of settled) {
     if (!result.deleted) emitConversationUpdated(result.conversationId, result.memberIds);
   }

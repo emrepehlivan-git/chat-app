@@ -92,7 +92,7 @@ function NewChatForm({ onClose }: { onClose: () => void }) {
         {users.isPending && <p className="muted">Kişiler aranıyor…</p>}
         {users.isError && <p className="form-error">Kişiler yüklenemedi.</p>}
         {users.data?.length === 0 && (
-          <p className="muted">{query ? "Bu aramayla eşleşen kişi yok." : "Henüz başka kullanıcı yok."}</p>
+          <p className="muted">{query ? "Bu aramayla eşleşen kişi yok." : "Ad veya kullanıcı adıyla arayın."}</p>
         )}
         {users.data?.map((user) => (
           <label className="person" key={user.id}>

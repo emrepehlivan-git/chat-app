@@ -87,7 +87,8 @@ export function useSendMessage(myId: string) {
         const content: MessageContent = { text: body, forwarded, attachments, ...(replyTo ? { replyTo } : {}) };
         const attachmentIds = attachments.map((a) => a.id);
 
-        const encrypt = (force: boolean) => encryptForConversation(conversationId, memberIds, clientId, content, force);
+        const encrypt = (force: boolean, recipients = memberIds) =>
+          encryptForConversation(conversationId, recipients, clientId, content, force);
         const emitEnvelope = (envelope: MessageEnvelope): Promise<SendAck> =>
           getSocket()
             .timeout(ACK_TIMEOUT_MS)
@@ -97,9 +98,11 @@ export function useSendMessage(myId: string) {
         encryptQueue = encrypted.catch(() => undefined);
 
         let result = await emitEnvelope(await encrypted);
-        // Kişi anahtarını yeni değiştirdiyse önbellek eskidir: güncel anahtarlarla bir kez daha dene.
+        // Kişi anahtarını yeni değiştirdiyse veya üye listesi eskiyse önbellek yanlıştır: sunucunun bildirdiği
+        // üyelere, güncel anahtarlarla bir kez daha dene.
         if (!result.ok && result.code === "stale_keys") {
-          result = await emitEnvelope(await encrypt(true));
+          if (result.memberIds) void client.invalidateQueries({ queryKey: queryKeys.conversations });
+          result = await emitEnvelope(await encrypt(true, result.memberIds ?? memberIds));
         }
         if (!result.ok) {
           // Sunucu ekleri kabul etmediyse yeniden denemede baştan yüklensin.
@@ -174,13 +177,14 @@ export function useSendMessage(myId: string) {
         ...(message.replyTo ? { replyTo: message.replyTo } : {}),
         edited: true,
       };
-      const emitEdit = async (force: boolean): Promise<SendAck> => {
-        const envelope = await encryptForConversation(message.conversationId, memberIds, message.clientId, content, force);
+      // Sonradan katılan üyeler eski mesajı görmez; sunucu ilk denemede mesajı görebilen kişileri bildirir.
+      const emitEdit = async (force: boolean, recipients = memberIds): Promise<SendAck> => {
+        const envelope = await encryptForConversation(message.conversationId, recipients, message.clientId, content, force);
         return getSocket().timeout(ACK_TIMEOUT_MS).emitWithAck("message:edit", { messageId: message.id, envelope });
       };
       try {
         let result = await emitEdit(false);
-        if (!result.ok && result.code === "stale_keys") result = await emitEdit(true);
+        if (!result.ok && result.code === "stale_keys") result = await emitEdit(true, result.memberIds ?? memberIds);
         if (!result.ok) return result.error;
         applyMessageEdited(client, await decryptWireMessage(result.message));
         return null;

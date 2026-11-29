@@ -274,7 +274,9 @@ function AddMembers({ conversation, onDone }: { conversation: ConversationSummar
       />
       <div className="people people--compact">
         {users.isPending && <p className="muted small">Kişiler aranıyor…</p>}
-        {candidates?.length === 0 && <p className="muted small">Eklenebilecek kişi bulunamadı.</p>}
+        {candidates?.length === 0 && (
+          <p className="muted small">{query ? "Eklenebilecek kişi bulunamadı." : "Ad veya kullanıcı adıyla arayın."}</p>
+        )}
         {candidates?.map((user) => (
           <label className="person" key={user.id}>
             <input type="checkbox" checked={selected.has(user.id)} onChange={() => toggle(user)} />

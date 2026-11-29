@@ -33,6 +33,8 @@ export function useChatSocket(myId: string) {
     const store = useChatStore.getState();
     const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
     let hasConnected = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryAttempt = 0;
     // Çözme eşzamansız; mesajlar geldikleri sırayla işlensin, okunmamış sayacı şaşmasın.
     let decryptQueue: Promise<void> = Promise.resolve();
 
@@ -57,6 +59,7 @@ export function useChatSocket(myId: string) {
     };
 
     const onConnect = () => {
+      retryAttempt = 0;
       store.setConnection("connected");
       // Kopukken kaçırılan mesajları getir. İlk bağlantıda veriler zaten yeni.
       if (hasConnected) {
@@ -88,6 +91,14 @@ export function useChatSocket(myId: string) {
         return;
       }
       store.setConnection("disconnected");
+      // Sunucu bağlantıyı middleware'de reddettiyse (rate_limited, server_error) Socket.IO kendiliğinden
+      // yeniden denemez; socket.active false olur. Artan aralıklarla elle yeniden bağlan.
+      if (!socket.active) {
+        clearTimeout(retryTimer);
+        const delay = Math.min(30_000, 1000 * 2 ** retryAttempt) * (0.5 + Math.random() / 2);
+        retryAttempt += 1;
+        retryTimer = setTimeout(() => socket.connect(), delay);
+      }
     };
 
     socket.on("connect", onConnect);
@@ -194,6 +205,7 @@ export function useChatSocket(myId: string) {
       socket.removeAllListeners();
       socket.disconnect();
       typingTimers.forEach(clearTimeout);
+      clearTimeout(retryTimer);
     };
   }, [client, myId]);
 }

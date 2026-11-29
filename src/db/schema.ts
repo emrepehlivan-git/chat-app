@@ -143,6 +143,8 @@ export const messages = pgTable(
   (t) => [
     index("messages_conversation_idx").on(t.conversationId, t.id.desc()),
     uniqueIndex("messages_sender_client_idx").on(t.senderId, t.clientId),
+    // Hesap silinirken gönderilen mesajlar bu indeksle bulunur.
+    index("messages_sender_idx").on(t.senderId),
     check(
       "messages_content",
       sql`(${t.deletedAt} is not null and ${t.envelope} is null and ${t.body} is null) or (${t.deletedAt} is null and ((${t.envelope} is not null and ${t.body} is null) or (${t.envelope} is null and char_length(${t.body}) between 1 and 4000)))`,
@@ -183,6 +185,8 @@ export const attachments = pgTable(
   },
   (t) => [
     index("attachments_message_idx").on(t.messageId),
+    // Sohbet veya grup silinirken ekler bu indeksle bulunur.
+    index("attachments_conversation_idx").on(t.conversationId),
     index("attachments_unlinked_idx").on(t.uploaderId, t.createdAt).where(sql`${t.messageId} is null`),
   ],
 );
@@ -222,7 +226,7 @@ export const messageReactions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   // Kişi başına tek tepki; yenisi eskisinin yerine geçer.
-  (t) => [primaryKey({ columns: [t.messageId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.messageId, t.userId] }), index("message_reactions_user_idx").on(t.userId)],
 );
 
 // Engelleme tek yönlüdür ama etkisi iki yönlüdür: taraflar birbirine yazamaz ve birbirini gruba ekleyemez.

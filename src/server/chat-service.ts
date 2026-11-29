@@ -25,6 +25,13 @@ const PAGE_SIZE = 40;
 
 type MessageRow = typeof messages.$inferSelect;
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+/**
+ * Transaction içinden çağrılan yardımcılar aynı bağlantıyı kullanmalı. Global `db` ile çağrılırsa her
+ * transaction havuzdan ikinci bir bağlantı bekler; havuz dolunca hepsi birbirini bekleyip kilitlenir.
+ */
+type Executor = typeof db | Tx;
+
 const toWireMessage = (row: MessageRow, reactions: Reaction[] = []): WireMessage => ({
   id: row.id,
   conversationId: row.conversationId,
@@ -73,8 +80,8 @@ const visibleTo = (userId: string) =>
 /** Bildirilen ekler gönderene ve bu sohbete ait değilse veya başka mesajda kullanıldıysa fırlatılır. */
 export class AttachmentLinkError extends Error {}
 
-export async function getMemberIds(conversationId: string) {
-  const rows = await db
+export async function getMemberIds(conversationId: string, executor: Executor = db) {
+  const rows = await executor
     .select({ userId: conversationMembers.userId })
     .from(conversationMembers)
     .where(eq(conversationMembers.conversationId, conversationId));
@@ -113,8 +120,35 @@ export async function getMemberKeys(conversationId: string) {
     .where(eq(conversationMembers.conversationId, conversationId));
 }
 
-export async function isMember(conversationId: string, userId: string) {
-  const [row] = await db
+/**
+ * Mesajı görebilen üyeler ve güncel anahtarları: mesajdan sonra katılanlar, sohbeti o mesajdan sonra
+ * temizleyenler ve mesajı "benden sil" ile gizleyenler hariç. Düzenleme yalnızca bunlara şifrelenir ve
+ * mesajla ilgili olaylar yalnızca bunlara gider; sonradan katılan biri eski bir mesajı böyle öğrenemesin.
+ */
+export async function getMessageAudience(conversationId: string, messageId: number) {
+  return db
+    .select({ userId: conversationMembers.userId, keyId: userKeys.keyId })
+    .from(conversationMembers)
+    .leftJoin(
+      userKeys,
+      and(eq(userKeys.userId, conversationMembers.userId), isNull(userKeys.retiredAt)),
+    )
+    .where(
+      and(
+        eq(conversationMembers.conversationId, conversationId),
+        lt(conversationMembers.clearedMessageId, messageId),
+        notExists(
+          db
+            .select({ messageId: hiddenMessages.messageId })
+            .from(hiddenMessages)
+            .where(and(eq(hiddenMessages.messageId, messageId), eq(hiddenMessages.userId, conversationMembers.userId))),
+        ),
+      ),
+    );
+}
+
+export async function isMember(conversationId: string, userId: string, executor: Executor = db) {
+  const [row] = await executor
     .select({ userId: conversationMembers.userId })
     .from(conversationMembers)
     .where(
@@ -289,7 +323,7 @@ export type DeleteForEveryoneResult =
 export async function deleteMessageForEveryone(messageId: number, userId: string): Promise<DeleteForEveryoneResult> {
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(messages).where(eq(messages.id, messageId)).limit(1).for("update");
-    if (!row || !(await isMember(row.conversationId, userId))) return { ok: false, reason: "not_found" };
+    if (!row || !(await isMember(row.conversationId, userId, tx))) return { ok: false, reason: "not_found" };
     if (row.senderId !== userId) return { ok: false, reason: "forbidden" };
     if (row.deletedAt) return { ok: true, conversationId: row.conversationId, changed: false, attachmentIds: [] };
     if (Date.now() - row.createdAt.getTime() > DELETE_FOR_EVERYONE_WINDOW_MS) {
@@ -490,8 +524,8 @@ export async function unblockUser(blockerId: string, blockedId: string) {
 // ---------------------------------------------------------------------------------------------
 // Sohbet bilgisi ve grup yönetimi
 
-export async function getConversationInfo(conversationId: string) {
-  const [row] = await db
+export async function getConversationInfo(conversationId: string, executor: Executor = db) {
+  const [row] = await executor
     .select({ id: conversations.id, type: conversations.type, name: conversations.name })
     .from(conversations)
     .where(eq(conversations.id, conversationId))
@@ -510,8 +544,6 @@ export async function getMembership(conversationId: string, userId: string) {
     .limit(1);
   return row ?? null;
 }
-
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
  * Grupta yönetici kalmadıysa en eski üyeyi yönetici yapar; üye kalmadıysa grubu siler.
@@ -635,22 +667,22 @@ export async function setMemberRole(conversationId: string, userId: string, role
   });
 }
 
-/** Hesap silinince kişinin üyesi olduğu grupları toparlar (yönetici atar, boşsa siler). */
-export async function settleConversationsAfterLeave(conversationIds: string[]) {
+/** Hesap silinince kişinin üyesi olduğu grupları toparlar (yönetici atar, boşsa siler). Silmeyle aynı transaction'da çalışır. */
+export async function settleConversationsAfterLeave(tx: Tx, conversationIds: string[]) {
   const results: { conversationId: string; deleted: boolean; memberIds: string[]; attachmentIds: string[] }[] = [];
   for (const conversationId of conversationIds) {
-    const info = await getConversationInfo(conversationId);
+    const info = await getConversationInfo(conversationId, tx);
     if (!info) continue;
     if (info.type === "group") {
-      results.push({ conversationId, ...(await db.transaction((tx) => settleGroup(tx, conversationId))) });
+      results.push({ conversationId, ...(await settleGroup(tx, conversationId)) });
     } else {
-      const memberIds = await getMemberIds(conversationId);
+      const memberIds = await getMemberIds(conversationId, tx);
       if (memberIds.length === 0) {
-        const files = await db
+        const files = await tx
           .select({ id: attachments.id })
           .from(attachments)
           .where(eq(attachments.conversationId, conversationId));
-        await db.delete(conversations).where(eq(conversations.id, conversationId));
+        await tx.delete(conversations).where(eq(conversations.id, conversationId));
         results.push({ conversationId, deleted: true, memberIds, attachmentIds: files.map((f) => f.id) });
       } else {
         results.push({ conversationId, deleted: false, memberIds, attachmentIds: [] });
@@ -671,7 +703,7 @@ export type EditResult =
 export async function editMessage(messageId: number, userId: string, envelope: MessageEnvelope): Promise<EditResult> {
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(messages).where(eq(messages.id, messageId)).limit(1).for("update");
-    if (!row || !(await isMember(row.conversationId, userId))) return { ok: false, reason: "not_found" };
+    if (!row || !(await isMember(row.conversationId, userId, tx))) return { ok: false, reason: "not_found" };
     if (row.senderId !== userId) return { ok: false, reason: "forbidden" };
     if (row.deletedAt || !row.envelope) return { ok: false, reason: "deleted" };
     if (Date.now() - row.createdAt.getTime() > EDIT_WINDOW_MS) return { ok: false, reason: "expired" };

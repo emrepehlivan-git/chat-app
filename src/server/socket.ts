@@ -24,6 +24,7 @@ import {
   getConversationInfo,
   getMemberIds,
   getMemberKeys,
+  getMessageAudience,
   getMessageMeta,
   hideMessage,
   isMember,
@@ -174,7 +175,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         if (blocker) return ack({ ok: false, code: "blocked", error: blocker });
 
         if (!recipientsCurrent(envelope, members, user.id)) {
-          return ack({ ok: false, code: "stale_keys", error: "Sohbetteki şifreleme anahtarları değişti." });
+          return ack({ ok: false, code: "stale_keys", error: "Sohbetteki şifreleme anahtarları değişti.", memberIds });
         }
 
         const result = await saveMessage({ conversationId, clientId, envelope, attachmentIds, senderId: user.id });
@@ -211,12 +212,19 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         if (!meta || !(await isMember(meta.conversationId, user.id))) {
           return ack({ ok: false, error: "Mesaj bulunamadı." });
         }
-        const members = await getMemberKeys(meta.conversationId);
-        const memberIds = members.map((m) => m.userId);
-        const blocker = await directSendBlocker(meta.conversationId, user.id, memberIds);
+        const blocker = await directSendBlocker(meta.conversationId, user.id, await getMemberIds(meta.conversationId));
         if (blocker) return ack({ ok: false, code: "blocked", error: blocker });
-        if (!recipientsCurrent(envelope, members, user.id)) {
-          return ack({ ok: false, code: "stale_keys", error: "Sohbetteki şifreleme anahtarları değişti." });
+        // Düzenleme yalnızca mesajı görebilenlere şifrelenir; sonradan katılan üye eski mesajı okuyamasın.
+        const audience = await getMessageAudience(meta.conversationId, messageId);
+        const audienceIds = audience.map((m) => m.userId);
+        if (!audienceIds.includes(user.id)) return ack({ ok: false, error: "Mesaj bulunamadı." });
+        if (!recipientsCurrent(envelope, audience, user.id)) {
+          return ack({
+            ok: false,
+            code: "stale_keys",
+            error: "Sohbetteki şifreleme anahtarları değişti.",
+            memberIds: audienceIds,
+          });
         }
 
         const result = await editMessage(messageId, user.id, envelope);
@@ -230,7 +238,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
           return ack({ ok: false, error: errors[result.reason] });
         }
         ack({ ok: true, message: result.message });
-        io.to(memberIds.map(userRoom)).emit("message:edited", result.message);
+        io.to(audienceIds.map(userRoom)).emit("message:edited", result.message);
       } catch (error) {
         log.error("Mesaj düzenlenemedi", { err: error, userId: user.id });
         ack({ ok: false, error: "Mesaj düzenlenemedi." });
@@ -249,8 +257,8 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         const conversationId = await setReaction(messageId, user.id, emoji);
         if (!conversationId) return ack({ ok: false, error: "Mesaj bulunamadı." });
         ack({ ok: true });
-        const memberIds = await getMemberIds(conversationId);
-        io.to(memberIds.map(userRoom)).emit("message:reaction", { conversationId, messageId, userId: user.id, emoji });
+        const audience = await getMessageAudience(conversationId, messageId);
+        io.to(audience.map((m) => userRoom(m.userId))).emit("message:reaction", { conversationId, messageId, userId: user.id, emoji });
       } catch (error) {
         log.error("Tepki kaydedilemedi", { err: error, userId: user.id });
         ack({ ok: false, error: "Tepki kaydedilemedi." });
@@ -286,8 +294,8 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         }
         ack({ ok: true });
         if (!result.changed) return;
-        const memberIds = await getMemberIds(result.conversationId);
-        io.to(memberIds.map(userRoom)).emit("message:deleted", {
+        const audience = await getMessageAudience(result.conversationId, messageId);
+        io.to(audience.map((m) => userRoom(m.userId))).emit("message:deleted", {
           conversationId: result.conversationId,
           messageId,
         });

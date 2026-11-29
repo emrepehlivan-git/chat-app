@@ -131,7 +131,11 @@ export type SendAck =
   | { ok: true; message: WireMessage }
   /** stale_keys: alıcı anahtarları güncel değil; istemci yenileyip yeniden şifreler. */
   /** blocked: birebir sohbette engel var veya karşı hesap silinmiş. */
-  | { ok: false; error: string; code?: "stale_keys" | "blocked" };
+  /**
+   * memberIds: stale_keys ile gelir; zarfın şifrelenmesi gereken kişiler. İstemcinin üye listesi eskiyse
+   * (ör. gruba yeni biri eklendi) veya düzenlenen mesajı görmeyen üyeler varsa yeniden şifreleme buna göre yapılır.
+   */
+  | { ok: false; error: string; code?: "stale_keys" | "blocked"; memberIds?: string[] };
 
 export type DeleteScope = "me" | "everyone";
 export type DeleteAck = { ok: true } | { ok: false; error: string };
