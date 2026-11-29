@@ -45,8 +45,6 @@ npm run dev
 | `npm run db:generate` | Generates a new migration after `src/db/schema.ts` changes |
 | `npm run db:studio` | Drizzle Studio |
 
-CI (`.github/workflows/ci.yml`) runs the typecheck, lint, both test suites against PostgreSQL, a check that migrations match the schema, and the build.
-
 ## Localization
 
 All user-facing text (UI strings, server error messages, validation messages, push notification text) lives in `src/locales/tr.ts` and is accessed through `t` from `src/lib/i18n.ts`. No other file contains display text. Parameterised entries are functions, so their arguments are type-checked. The locale also provides the `Intl` locale tag, the `<html lang>` value and the character folding table used by search.
