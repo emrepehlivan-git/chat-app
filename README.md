@@ -45,6 +45,8 @@ npm run dev
 | `npm run db:generate` | Generates a new migration after `src/db/schema.ts` changes |
 | `npm run db:studio` | Drizzle Studio |
 
+A Git `pre-push` hook (Husky, installed by `npm install`) runs the typecheck, lint, unit tests and a check that migrations match the schema; the push is aborted if any of them fails. Database tests also run when `TEST_DATABASE_URL` is set, for example `postgres://chat:chat@127.0.0.1:5432/chat_test`. To skip the hook once: `git push --no-verify`.
+
 ## Localization
 
 All user-facing text (UI strings, server error messages, validation messages, push notification text) lives in `src/locales/tr.ts` and is accessed through `t` from `src/lib/i18n.ts`. No other file contains display text. Parameterised entries are functions, so their arguments are type-checked. The locale also provides the `Intl` locale tag, the `<html lang>` value and the character folding table used by search.
