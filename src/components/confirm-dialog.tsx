@@ -2,6 +2,7 @@
 
 import { useMutation } from "@tanstack/react-query";
 import { ModalDialog } from "./modal-dialog";
+import { t } from "@/lib/i18n";
 
 export type ConfirmRequest = {
   title: string;
@@ -11,7 +12,7 @@ export type ConfirmRequest = {
   onConfirm: () => Promise<unknown>;
 };
 
-/** Geri alınamayan veya karşı tarafı etkileyen işlemler için tek tip onay penceresi. */
+/** One confirmation dialog for actions that cannot be undone or affect the other side. */
 export function ConfirmDialog({ request, onClose }: { request: ConfirmRequest | null; onClose: () => void }) {
   return (
     <ModalDialog open={Boolean(request)} onClose={onClose} labelledBy="confirm-title">
@@ -43,7 +44,7 @@ function ConfirmForm({ request, onClose }: { request: ConfirmRequest; onClose: (
           {request.action}
         </button>
         <button type="button" className="btn btn--block" disabled={run.isPending} onClick={onClose}>
-          Vazgeç
+          {t.common.cancel}
         </button>
       </div>
     </div>

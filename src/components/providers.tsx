@@ -20,7 +20,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         },
       }),
   );
-  // React sınırının dışında kalan hatalar (olay işleyicileri, promise'ler) da günlüğe düşsün.
+  // Errors outside React's boundary (event handlers, promises) should reach the log too.
   useEffect(() => {
     const onError = (event: ErrorEvent) => reportClientError(event.error ?? event.message);
     const onRejection = (event: PromiseRejectionEvent) => reportClientError(event.reason);

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type {
   KeyBackup,
   KeyBundle,
@@ -30,7 +31,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     if (response.status === 401 && typeof window !== "undefined" && window.location.pathname.startsWith("/chat")) {
       window.location.assign("/login");
     }
-    throw new ApiError(data?.error ?? "Bir sorun oluştu. Tekrar deneyin.", response.status, data?.field);
+    throw new ApiError(data?.error ?? t.errors.generic, response.status, data?.field);
   }
   return data as T;
 }
@@ -44,7 +45,7 @@ const patch = <T>(url: string, body: unknown) =>
 const del = <T>(url: string, body?: unknown) =>
   request<T>(url, { method: "DELETE", body: body === undefined ? undefined : JSON.stringify(body) });
 
-/** fetch yükleme ilerlemesi vermez; büyük dosyalarda kullanıcı ilerlemeyi görmeli. */
+/** fetch reports no upload progress; with large files the user should see it. */
 function uploadBytes(url: string, body: ArrayBuffer, onProgress: (fraction: number) => void) {
   return new Promise<{ id: string }>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -54,11 +55,11 @@ function uploadBytes(url: string, body: ArrayBuffer, onProgress: (fraction: numb
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded / event.total);
     };
-    xhr.onerror = () => reject(new ApiError("Dosya yüklenemedi. Bağlantınızı kontrol edin.", 0));
+    xhr.onerror = () => reject(new ApiError(t.errors.attachment.uploadNetwork, 0));
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) return resolve(xhr.response);
       if (xhr.status === 401) window.location.assign("/login");
-      reject(new ApiError(xhr.response?.error ?? "Dosya yüklenemedi.", xhr.status));
+      reject(new ApiError(xhr.response?.error ?? t.errors.attachment.uploadFailed, xhr.status));
     };
     xhr.send(body);
   });
@@ -69,10 +70,10 @@ export const api = {
     uploadBytes(`/api/conversations/${conversationId}/attachments`, ciphertext, onProgress),
   attachment: async (id: string, signal?: AbortSignal) => {
     const response = await fetch(`/api/attachments/${id}`, { signal });
-    if (!response.ok) throw new ApiError("Dosya indirilemedi.", response.status);
+    if (!response.ok) throw new ApiError(t.errors.attachment.downloadFailed, response.status);
     return response.arrayBuffer();
   },
-  // Şifreli yanıtlar: bileşenler bunları değil, src/lib/e2e/session.ts içindeki çözen sürümleri kullanır.
+  // Encrypted responses: components use the decrypting versions in src/lib/e2e/session.ts instead.
   conversations: () =>
     request<{ conversations: WireConversationSummary[] }>("/api/conversations").then((r) => r.conversations),
   messages: (conversationId: string, before?: number, signal?: AbortSignal, limit?: number) => {
@@ -114,7 +115,7 @@ export const api = {
     patch<{ ok: true }>(`/api/conversations/${conversationId}`, { name }),
   addMembers: (conversationId: string, userIds: string[]) =>
     post<{ added: string[] }>(`/api/conversations/${conversationId}/members`, { userIds }),
-  /** Kişi kendi kimliğini verirse gruptan ayrılır. */
+  /** Passing your own id leaves the group. */
   removeMember: (conversationId: string, userId: string) =>
     del<{ ok: true }>(`/api/conversations/${conversationId}/members/${userId}`),
   setMemberRole: (conversationId: string, userId: string, role: MemberRole) =>

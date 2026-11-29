@@ -5,23 +5,13 @@ import { useRouter } from "next/navigation";
 import { applyConversationCleared } from "@/lib/chat-cache";
 import { getSocket } from "@/lib/socket-client";
 import { ModalDialog } from "./modal-dialog";
+import { t } from "@/lib/i18n";
 
 const ACK_TIMEOUT_MS = 10_000;
 
 export type ClearMode = "clear" | "delete";
 
-const copy = {
-  clear: {
-    title: "Sohbet temizlensin mi?",
-    body: "Bu sohbetteki tüm mesajlar yalnızca sizin cihazlarınızdan silinir. Sohbet listede kalır, diğer üyeler mesajları görmeye devam eder.",
-    action: "Sohbeti temizle",
-  },
-  delete: {
-    title: "Sohbet silinsin mi?",
-    body: "Sohbet listenizden kalkar ve mesajları yalnızca sizin cihazlarınızdan silinir. Diğer üyeler görmeye devam eder. Yeni bir mesaj gelirse sohbet yalnızca yeni mesajlarla geri döner.",
-    action: "Sohbeti sil",
-  },
-};
+const copy = t.clearChat;
 
 export function ClearConversationDialog({
   conversationId,
@@ -50,7 +40,7 @@ function ClearForm({ conversationId, mode, onClose }: { conversationId: string; 
       const result = await getSocket()
         .timeout(ACK_TIMEOUT_MS)
         .emitWithAck("conversation:clear", { conversationId, hidden })
-        .catch(() => ({ ok: false as const, error: "Bağlantı kurulamadı. Tekrar deneyin." }));
+        .catch(() => ({ ok: false as const, error: t.connection.failed }));
       if (!result.ok) throw new Error(result.error);
     },
     onSuccess: () => {
@@ -81,7 +71,7 @@ function ClearForm({ conversationId, mode, onClose }: { conversationId: string; 
           {text.action}
         </button>
         <button type="button" className="btn btn--block" disabled={clear.isPending} onClick={onClose}>
-          Vazgeç
+          {t.common.cancel}
         </button>
       </div>
     </div>

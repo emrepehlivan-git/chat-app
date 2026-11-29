@@ -16,8 +16,8 @@ const schema = z.object({
 });
 
 /**
- * Hata sayfalarının yakaladığı tarayıcı hatalarını sunucu günlüğüne yazar. Oturum gerektirmez
- * (giriş sayfası da çökebilir); kötüye kullanım IP başına sınırlanır. Mesaj içeriği gönderilmez.
+ * Writes browser errors caught by the error pages to the server log. No session required (the login
+ * page can crash too); abuse is limited per IP. Message content is never sent.
  */
 export async function POST(request: Request) {
   const ip = (await headers()).get(CLIENT_IP_HEADER) ?? "unknown";
@@ -25,6 +25,6 @@ export async function POST(request: Request) {
 
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return new NextResponse(null, { status: 400 });
-  log.error("Tarayıcı hatası", { ...parsed.data, ip });
+  log.error("Browser error", { ...parsed.data, ip });
   return new NextResponse(null, { status: 204 });
 }

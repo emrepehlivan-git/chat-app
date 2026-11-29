@@ -9,23 +9,12 @@ import { signIn, signUp } from "@/lib/auth-client";
 import { isE2ESupported } from "@/lib/e2e/crypto";
 import { ensureIdentity } from "@/lib/e2e/setup";
 import { Avatar } from "./avatar";
+import { t } from "@/lib/i18n";
 
 const COPY = {
-  login: {
-    title: "Hesabınıza giriş yapın",
-    submit: "Giriş yap",
-    switchText: "Hesabınız yok mu?",
-    switchLink: "Hesap oluşturun",
-    switchHref: "/register",
-  },
-  register: {
-    title: "Sohbet hesabı oluşturun",
-    submit: "Hesap oluştur",
-    switchText: "Hesabınız var mı?",
-    switchLink: "Giriş yapın",
-    switchHref: "/login",
-  },
-} as const;
+  login: { ...t.auth.login, switchHref: "/register" },
+  register: { ...t.auth.register, switchHref: "/login" },
+};
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
@@ -38,7 +27,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       await (mode === "login"
         ? signIn({ username, password })
         : signUp({ username, password, displayName: String(form.get("displayName") ?? "") }));
-      // Şifreleme görünmez çalışır. Burada olmazsa (ör. ağ hatası) sohbet ekranı şifreyi bir kez daha ister.
+      // Encryption works invisibly. If it fails here (e.g. network error), the chat screen asks for the password once more.
       if (isE2ESupported()) await ensureIdentity(password).catch(() => undefined);
     },
     onSuccess: () => {
@@ -56,19 +45,19 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     <div className="auth">
       <main className="auth__main">
         <div className="auth__head">
-          <span className="brand">Sohbet</span>
+          <span className="brand">{t.app.name}</span>
         </div>
         <form className="auth__form" onSubmit={onSubmit}>
           <h1 className="auth__title">{copy.title}</h1>
 
           {mode === "register" && (
             <label className="field">
-              <span className="field__label">Adınız</span>
+              <span className="field__label">{t.auth.displayName}</span>
               <input className="input" name="displayName" autoComplete="name" maxLength={48} required />
             </label>
           )}
           <label className="field">
-            <span className="field__label">Kullanıcı adı</span>
+            <span className="field__label">{t.auth.username}</span>
             <input
               className="input"
               name="username"
@@ -80,12 +69,12 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             />
             {mode === "register" && (
               <span className="field__hint" id="username-hint">
-                Örnek: emre_42. E-posta adresi değil; yalnızca İngilizce harf, rakam ve _.
+                {t.auth.usernameHint}
               </span>
             )}
           </label>
           <label className="field">
-            <span className="field__label">Şifre</span>
+            <span className="field__label">{t.auth.password}</span>
             <input
               className="input"
               name="password"
@@ -118,29 +107,29 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   );
 }
 
-/** Giriş ekranının sol yüzü: uygulamadaki balonların aynısıyla kısa bir konuşma. */
+/** Left side of the sign-in screen: a short conversation using the app's own bubbles. */
 function AuthAside() {
   return (
     <div className="auth__aside">
       <p className="auth__statement">
-        Konuşmalarınız <em>yalnızca</em> size ait.
+        {t.auth.statementBefore}<em>{t.auth.statementEmphasis}</em>{t.auth.statementAfter}
       </p>
       <div className="showcase" aria-hidden="true">
         <div className="showcase__row">
-          <Avatar name="Deniz Arslan" small />
-          <div className="bubble">Sunum dosyasını gönderdin mi?</div>
+          <Avatar name={t.auth.showcaseName} small />
+          <div className="bubble">{t.auth.showcase[0]}</div>
         </div>
         <div className="showcase__row showcase__row--own">
-          <div className="bubble">Az önce paylaştım, son sayfaya bakman yeterli.</div>
+          <div className="bubble">{t.auth.showcase[1]}</div>
         </div>
         <div className="showcase__row">
-          <Avatar name="Deniz Arslan" small />
-          <div className="bubble">Süper. Yarın 10:00 uygun mu?</div>
+          <Avatar name={t.auth.showcaseName} small />
+          <div className="bubble">{t.auth.showcase[2]}</div>
         </div>
       </div>
       <p className="auth__seal">
         <Lock size={16} aria-hidden="true" />
-        Mesajlar uçtan uca şifrelidir.
+        {t.auth.seal}
       </p>
     </div>
   );

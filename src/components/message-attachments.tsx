@@ -8,8 +8,9 @@ import { formatBytes } from "@/lib/format";
 import type { Attachment } from "@/lib/types";
 import type { OutgoingAttachment } from "@/stores/chat-store";
 import { ModalDialog } from "./modal-dialog";
+import { t } from "@/lib/i18n";
 
-/** Bundan büyük görseller kullanıcı isteyince iner. */
+/** Images larger than this download only when the user asks. */
 const AUTO_LOAD_MAX_BYTES = 10 * 1024 * 1024;
 const IMAGE_MAX_WIDTH = 320;
 const IMAGE_MAX_HEIGHT = 360;
@@ -28,7 +29,7 @@ export function MessageAttachments({ attachments }: { attachments: Attachment[] 
   );
 }
 
-/** Boyut önceden bilindiği için görsel yüklenirken sohbet kaymaz. */
+/** The size is known up front, so the chat does not jump while an image loads. */
 function imageBox(attachment: Attachment) {
   const width = attachment.width ?? 1;
   const height = attachment.height ?? 1;
@@ -44,8 +45,12 @@ function ImageAttachment({ attachment }: { attachment: Attachment }) {
   const [attempt, setAttempt] = useState(0);
   const [viewing, setViewing] = useState(false);
   const url = useObjectUrl(blob);
+  const retry = () => {
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  };
 
-  // Şifre çözme pahalıdır: yalnızca ekrana giren görseller indirilir.
+  // Decryption is expensive: only images scrolled into view are downloaded.
   useEffect(() => {
     const element = ref.current;
     if (!element || wanted || attachment.size > AUTO_LOAD_MAX_BYTES) return;
@@ -59,7 +64,6 @@ function ImageAttachment({ attachment }: { attachment: Attachment }) {
   useEffect(() => {
     if (!wanted) return;
     const controller = new AbortController();
-    setFailed(false);
     downloadAttachment(attachment, controller.signal)
       .then(setBlob)
       .catch(() => {
@@ -74,26 +78,26 @@ function ImageAttachment({ attachment }: { attachment: Attachment }) {
         <button
           type="button"
           className="attachment-image__open"
-          aria-label={`Görseli büyüt: ${attachment.name}`}
+          aria-label={t.attachments.enlarge(attachment.name)}
           onClick={() => setViewing(true)}
         >
-          {/* Çözülmüş içerik blob adresindedir; next/image bunu işleyemez. */}
+          {/* Decrypted content lives at a blob URL; next/image cannot handle it. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={url} alt={attachment.name} onError={() => setFailed(true)} />
         </button>
       ) : failed ? (
-        <button type="button" className="attachment-image__state" onClick={() => setAttempt((n) => n + 1)}>
+        <button type="button" className="attachment-image__state" onClick={retry}>
           <ImageOff size={20} aria-hidden="true" />
-          Görsel yüklenemedi. Tekrar deneyin
+          {t.attachments.imageFailed}
         </button>
       ) : wanted ? (
         <span className="attachment-image__state" role="status">
-          Yükleniyor…
+          {t.attachments.loading}
         </span>
       ) : attachment.size > AUTO_LOAD_MAX_BYTES ? (
         <button type="button" className="attachment-image__state" onClick={() => setWanted(true)}>
           <Download size={20} aria-hidden="true" />
-          Görseli indir ({formatBytes(attachment.size)})
+          {t.attachments.downloadImageSized(formatBytes(attachment.size))}
         </button>
       ) : null}
 
@@ -106,12 +110,12 @@ function ImageAttachment({ attachment }: { attachment: Attachment }) {
             <button
               type="button"
               className="icon-btn"
-              aria-label="Görseli indir"
+              aria-label={t.attachments.downloadImage}
               onClick={() => saveBlobUrl(url, attachment.name)}
             >
               <Download size={20} aria-hidden="true" />
             </button>
-            <button type="button" className="icon-btn" aria-label="Kapat" onClick={() => setViewing(false)}>
+            <button type="button" className="icon-btn" aria-label={t.attachments.close} onClick={() => setViewing(false)}>
               <X size={20} aria-hidden="true" />
             </button>
           </div>
@@ -131,7 +135,7 @@ function FileAttachment({ attachment }: { attachment: Attachment }) {
     try {
       const url = URL.createObjectURL(await downloadAttachment(attachment));
       saveBlobUrl(url, attachment.name);
-      // İndirme başlamadan adres kapatılırsa tarayıcı dosyayı bulamaz.
+      // Revoking the URL before the download starts would leave the browser without the file.
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setStatus("idle");
     } catch {
@@ -144,7 +148,7 @@ function FileAttachment({ attachment }: { attachment: Attachment }) {
       type="button"
       className="attachment-file"
       disabled={status === "loading"}
-      aria-label={`İndir: ${attachment.name}`}
+      aria-label={t.attachments.download(attachment.name)}
       onClick={download}
     >
       <FileText size={20} aria-hidden="true" />
@@ -152,9 +156,9 @@ function FileAttachment({ attachment }: { attachment: Attachment }) {
         <span className="truncate">{attachment.name}</span>
         <span className={`small ${status === "failed" ? "msg__failed" : "muted"}`}>
           {status === "loading"
-            ? "İndiriliyor…"
+            ? t.attachments.downloading
             : status === "failed"
-              ? "İndirilemedi. Tekrar deneyin"
+              ? t.attachments.downloadFailed
               : formatBytes(attachment.size)}
         </span>
       </span>
@@ -163,7 +167,7 @@ function FileAttachment({ attachment }: { attachment: Attachment }) {
   );
 }
 
-/** Yazma alanındaki ve gönderilmekte olan eklerin küçük önizlemesi. */
+/** Small preview of attachments in the composer and of those being sent. */
 export function AttachmentChip({ attachment, onRemove }: { attachment: OutgoingAttachment; onRemove?: () => void }) {
   const previewable = attachment instanceof File && isInlineImageType(attachment.type);
   const url = useObjectUrl(previewable ? attachment : null);
@@ -183,7 +187,7 @@ export function AttachmentChip({ attachment, onRemove }: { attachment: OutgoingA
         <button
           type="button"
           className="icon-btn attachment-chip__remove"
-          aria-label={`Kaldır: ${attachment.name}`}
+          aria-label={t.attachments.remove(attachment.name)}
           onClick={onRemove}
         >
           <X size={16} aria-hidden="true" />

@@ -1,7 +1,7 @@
 import { removeAttachmentFiles } from "./attachment-store";
 import { getIO, userRoom } from "./io";
 
-/** Grup bilgisi değişti: üyeler listeyi ve anahtarları yeniden çeker. */
+/** Group details changed: members refetch the list and the keys. */
 export function emitConversationUpdated(conversationId: string, memberIds: string[]) {
   if (memberIds.length === 0) return;
   getIO()?.to(memberIds.map(userRoom)).emit("conversation:updated", { conversationId });
@@ -16,7 +16,7 @@ export function emitConversationNew(conversationId: string, userIds: string[]) {
   getIO()?.to(userIds.map(userRoom)).emit("conversation:new", { conversationId });
 }
 
-/** Ayrılma, çıkarma veya hesap silme sonrası ortak bildirimler ve dosya temizliği. */
+/** Shared notifications and file cleanup after leaving, removal or account deletion. */
 export async function finishLeave(
   conversationId: string,
   leftUserId: string,

@@ -2,7 +2,7 @@ import { initials } from "@/lib/format";
 
 const TONE_COUNT = 6;
 
-/** Aynı isim her yerde aynı rengi alır. */
+/** The same name always gets the same colour. */
 function toneOf(name: string) {
   let hash = 0;
   for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) | 0;

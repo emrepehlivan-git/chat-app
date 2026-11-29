@@ -11,6 +11,7 @@ import type { PublicUser } from "@/lib/types";
 import { useChatStore } from "@/stores/chat-store";
 import { Avatar } from "./avatar";
 import { ModalDialog } from "./modal-dialog";
+import { t } from "@/lib/i18n";
 
 export function NewChatDialog() {
   const open = useChatStore((s) => s.newChatOpen);
@@ -18,7 +19,7 @@ export function NewChatDialog() {
 
   return (
     <ModalDialog open={open} onClose={() => setOpen(false)} labelledBy="new-chat-title">
-      {/* Her açılışta form durumu sıfırlansın. */}
+      {/* Reset the form state on every open. */}
       {open && <NewChatForm onClose={() => setOpen(false)} />}
     </ModalDialog>
   );
@@ -69,30 +70,30 @@ function NewChatForm({ onClose }: { onClose: () => void }) {
     <form className="dialog__form" onSubmit={onSubmit}>
       <div className="dialog__head">
         <h2 className="dialog__title" id="new-chat-title">
-          Yeni sohbet
+          {t.newChat.title}
         </h2>
-        <button type="button" className="icon-btn" aria-label="Pencereyi kapat" onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t.common.close} onClick={onClose}>
           <X size={20} aria-hidden="true" />
         </button>
       </div>
 
       <label className="field">
-        <span className="field__label">Kişi arayın</span>
+        <span className="field__label">{t.newChat.searchLabel}</span>
         <input
           className="input"
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Ad veya kullanıcı adı"
+          placeholder={t.newChat.searchPlaceholder}
           autoFocus
         />
       </label>
 
       <div className="people">
-        {users.isPending && <p className="muted">Kişiler aranıyor…</p>}
-        {users.isError && <p className="form-error">Kişiler yüklenemedi.</p>}
+        {users.isPending && <p className="muted">{t.newChat.searching}</p>}
+        {users.isError && <p className="form-error">{t.newChat.loadFailed}</p>}
         {users.data?.length === 0 && (
-          <p className="muted">{query ? "Bu aramayla eşleşen kişi yok." : "Ad veya kullanıcı adıyla arayın."}</p>
+          <p className="muted">{query ? t.newChat.noMatch : t.newChat.searchHint}</p>
         )}
         {users.data?.map((user) => (
           <label className="person" key={user.id}>
@@ -110,7 +111,7 @@ function NewChatForm({ onClose }: { onClose: () => void }) {
 
       {isGroup && (
         <label className="field">
-          <span className="field__label">Grup adı</span>
+          <span className="field__label">{t.newChat.groupName}</span>
           <input
             className="input"
             value={groupName}
@@ -128,7 +129,7 @@ function NewChatForm({ onClose }: { onClose: () => void }) {
       )}
 
       <button className="btn btn--primary btn--block" disabled={selected.size === 0 || create.isPending}>
-        {isGroup ? `${selected.size} kişiyle grup oluştur` : "Sohbet başlat"}
+        {isGroup ? t.newChat.createGroup(selected.size) : t.newChat.start}
       </button>
     </form>
   );

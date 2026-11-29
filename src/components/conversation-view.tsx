@@ -44,6 +44,7 @@ import { ReportDialog, type ReportTarget } from "./report-dialog";
 import { AttachmentChip, MessageAttachments } from "./message-attachments";
 import { MessageSearchBar } from "./message-search-bar";
 import { SecurityDialog } from "./security-dialog";
+import { t } from "@/lib/i18n";
 
 const EMPTY_PENDING: PendingMessage[] = [];
 const EMPTY_TYPING: string[] = [];
@@ -74,7 +75,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
   });
   const conversation = conversations?.find((c) => c.id === conversationId);
 
-  // Sohbet başka bir cihazda silinince bu ekranda kalınmasın.
+  // If the conversation is deleted on another device, do not stay on this screen.
   const router = useRouter();
   const shownId = useRef<string | null>(null);
   useEffect(() => {
@@ -86,12 +87,12 @@ export function ConversationView({ conversationId }: { conversationId: string })
     return (
       <section className="pane">
         <div className="pane__head">
-          <Link className="icon-btn pane__back" href="/chat" aria-label="Sohbetlere dön">
+          <Link className="icon-btn pane__back" href="/chat" aria-label={t.common.back}>
             <ArrowLeft size={20} aria-hidden="true" />
           </Link>
         </div>
         <div className="pane__notice">
-          <p className="muted">{listPending ? "Sohbet yükleniyor…" : "Bu sohbet bulunamadı."}</p>
+          <p className="muted">{listPending ? t.thread.loadingConversation : t.thread.notFound}</p>
         </div>
       </section>
     );
@@ -136,7 +137,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
   const missingKeys = keyStates?.filter((s) => s.status === "missing") ?? [];
   const allVerified = Boolean(keyStates?.length) && keyStates?.every((s) => s.status === "verified");
 
-  // Arama tarayıcıda çalışır; tarama sırasında eski mesajlar daha büyük sayfalarla indirilir.
+  // Search runs in the browser; while scanning, older messages are fetched in larger pages.
   const scanPagesRef = useRef(false);
   const messagesQuery = useInfiniteQuery({
     queryKey: queryKeys.messages(conversationId),
@@ -144,7 +145,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
       fetchMessages(conversationId, pageParam, signal, scanPagesRef.current ? MESSAGE_PAGE_MAX : undefined),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-    staleTime: Infinity, // Socket güncel tutar; yeniden bağlanınca geçersiz kılınır.
+    staleTime: Infinity, // The socket keeps it fresh; invalidated on reconnect.
   });
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = messagesQuery;
 
@@ -153,7 +154,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
     [messagesQuery.data],
   );
 
-  // Okundu bilgisi: yalnızca sekme görünürken ve okunmamış mesaj varken gönder.
+  // Read receipts: send only while the tab is visible and there are unread messages.
   const latestMessageId = messages.at(-1)?.id;
   const search = useMessageSearch(messages);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
@@ -174,7 +175,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
     return () => document.removeEventListener("visibilitychange", markRead);
   }, [conversationId, latestMessageId, myLastRead]);
 
-  // Eski mesajları yukarı kaydırınca yükle.
+  // Load older messages when scrolling up.
   const scrollerRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -190,18 +191,18 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
     return () => observer.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  // column-reverse içinde scrollTop 0 en alt demektir; yukarı çıkıldıkça negatife gider.
+  // Inside column-reverse, scrollTop 0 is the bottom; it goes negative as you scroll up.
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const scrollToBottom = () => scrollerRef.current?.scrollTo({ top: 0 });
 
-  // Aranan metin yüklenmemiş bir mesajda olabilir: sınıra kadar eski sayfaları da indirip çöz.
+  // The search term may be in a message not loaded yet: fetch and decrypt older pages up to the limit.
   const wantsScan = Boolean(search.term) && hasNextPage && messages.length < SEARCH_SCAN_LIMIT;
   useEffect(() => {
     scanPagesRef.current = wantsScan;
     if (wantsScan && !isFetchingNextPage && !isFetchNextPageError) fetchNextPage();
   }, [wantsScan, isFetchingNextPage, isFetchNextPageError, fetchNextPage, messages.length]);
 
-  // Yalnızca seçim değişince kaydır; kullanıcı elle gezinirken geri çekilmesin.
+  // Scroll only when the selection changes; do not pull the user back while they browse manually.
   const activeMatchId = search.activeId;
   useEffect(() => {
     if (activeMatchId === null) return;
@@ -220,12 +221,12 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
     const result = await getSocket()
       .timeout(ACK_TIMEOUT_MS)
       .emitWithAck("message:react", { messageId: message.id, emoji })
-      .catch(() => ({ ok: false as const, error: "Bağlantı kurulamadı. Tekrar deneyin." }));
+      .catch(() => ({ ok: false as const, error: t.connection.failed }));
     if (result.ok) applyReaction(client, { conversationId, messageId: message.id, userId: myId, emoji });
     else setReactionError(result.error);
   };
 
-  /** Yanıtlanan mesaj yüklüyse ona kaydırır ve kısa süre vurgular. */
+  /** Scrolls to the replied-to message if it is loaded and briefly highlights it. */
   const jumpTo = (messageId: number) => {
     const element = scrollerRef.current?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
     if (!element) return;
@@ -238,18 +239,18 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
     setConfirm(
       iBlocked
         ? {
-            title: `${user.displayName} kişisinin engeli kaldırılsın mı?`,
-            body: "Birbirinize yeniden mesaj gönderebilir ve çevrimiçi durumunuzu görebilirsiniz.",
-            action: "Engeli kaldır",
+            title: t.thread.unblockTitle(user.displayName),
+            body: t.thread.unblockBody,
+            action: t.thread.unblock,
             onConfirm: async () => {
               await api.unblock(user.id);
               await client.invalidateQueries({ queryKey: queryKeys.blocks });
             },
           }
         : {
-            title: `${user.displayName} engellensin mi?`,
-            body: "Engellenen kişi size mesaj gönderemez, sizi gruplara ekleyemez ve çevrimiçi durumunuzu göremez. Engellendiği kendisine bildirilmez.",
-            action: "Engelle",
+            title: t.thread.blockTitle(user.displayName),
+            body: t.thread.blockBody,
+            action: t.thread.block,
             danger: true,
             onConfirm: async () => {
               await api.block(user.id);
@@ -261,9 +262,9 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
   const router = useRouter();
   const leaveGroup = () =>
     setConfirm({
-      title: "Gruptan ayrılınsın mı?",
-      body: "Grup listenizden kalkar ve yeni mesajları almazsınız. Tekrar katılmak için bir yöneticinin sizi eklemesi gerekir.",
-      action: "Gruptan ayrıl",
+      title: t.thread.leaveTitle,
+      body: t.thread.leaveBody,
+      action: t.thread.leave,
       danger: true,
       onConfirm: async () => {
         await api.removeMember(conversationId, myId);
@@ -275,24 +276,24 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
   const headerItems =
     conversation.type === "group"
       ? [
-          { label: "Grup bilgisi", icon: Info, onSelect: () => setGroupInfoOpen(true) },
-          { label: "Sohbeti temizle", icon: Eraser, onSelect: () => setClearing("clear") },
-          { label: "Gruptan ayrıl", icon: LogOut, onSelect: leaveGroup, danger: true },
+          { label: t.thread.groupInfo, icon: Info, onSelect: () => setGroupInfoOpen(true) },
+          { label: t.thread.clearChat, icon: Eraser, onSelect: () => setClearing("clear") },
+          { label: t.thread.leave, icon: LogOut, onSelect: leaveGroup, danger: true },
         ]
       : [
           ...(other
             ? [
-                { label: iBlocked ? "Engeli kaldır" : "Engelle", icon: UserX, onSelect: () => toggleBlock(other) },
+                { label: iBlocked ? t.thread.unblock : t.thread.block, icon: UserX, onSelect: () => toggleBlock(other) },
                 {
-                  label: "Şikâyet et",
+                  label: t.thread.report,
                   icon: Flag,
                   onSelect: () => setReportTarget({ user: other, conversationId }),
                   danger: true,
                 },
               ]
             : []),
-          { label: "Sohbeti temizle", icon: Eraser, onSelect: () => setClearing("clear") },
-          { label: "Sohbeti sil", icon: Trash2, onSelect: () => setClearing("delete"), danger: true },
+          { label: t.thread.clearChat, icon: Eraser, onSelect: () => setClearing("clear") },
+          { label: t.thread.deleteChat, icon: Trash2, onSelect: () => setClearing("delete"), danger: true },
         ];
 
   const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
@@ -302,7 +303,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
     setDragging(true);
   };
   const onDragLeave = (event: DragEvent) => {
-    // Alt öğeler arasında gezinirken de tetiklenir; yalnızca panelden çıkınca kapansın.
+    // Also fires while moving between children; close only when leaving the pane.
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
   };
   const onDrop = (event: DragEvent) => {
@@ -325,22 +326,22 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
   }, [messages, myId]);
 
   const memberName = (id: string) =>
-    id === myId ? "Siz" : (conversation.members.find((m) => m.id === id)?.displayName ?? "Eski üye");
+    id === myId ? t.thread.you : (conversation.members.find((m) => m.id === id)?.displayName ?? t.thread.formerMember);
   const typingText =
     typingIds.length === 0
       ? ""
       : typingIds.length === 1
-        ? `${memberName(typingIds[0])} yazıyor…`
-        : `${typingIds.length} kişi yazıyor…`;
+        ? t.thread.typingOne(memberName(typingIds[0]))
+        : t.thread.typingMany(typingIds.length);
 
   const status =
     conversation.type === "group"
-      ? `${conversation.members.length} üye`
+      ? t.thread.members(conversation.members.length)
       : accountDeleted
-        ? "Bu hesap silindi"
+        ? t.thread.accountDeleted
         : online && !iBlocked
-          ? "Çevrimiçi"
-          : "Çevrimdışı";
+          ? t.thread.online
+          : t.thread.offline;
 
   return (
     <section
@@ -350,14 +351,14 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
       onDrop={onDrop}
     >
       <header className="pane__head">
-        <Link className="icon-btn pane__back" href="/chat" aria-label="Sohbetlere dön">
+        <Link className="icon-btn pane__back" href="/chat" aria-label={t.common.back}>
           <ArrowLeft size={20} aria-hidden="true" />
         </Link>
         <Avatar name={title} online={online && !iBlocked} small />
         {conversation.type === "group" ? (
           <button className="pane__heading pane__heading--button" onClick={() => setGroupInfoOpen(true)}>
             <h1 className="pane__title truncate">{title}</h1>
-            <p className="muted small truncate">{status} · bilgi için dokunun</p>
+            <p className="muted small truncate">{status} · {t.thread.tapForInfo}</p>
           </button>
         ) : (
           <div className="pane__heading">
@@ -367,8 +368,8 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
         )}
         <button
           className="icon-btn"
-          aria-label="Şifreleme ve güvenlik numaraları"
-          title="Uçtan uca şifreli"
+          aria-label={t.thread.securityButton}
+          title={t.thread.encrypted}
           onClick={() => setSecurityOpen(true)}
         >
           {allVerified ? (
@@ -380,15 +381,15 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
         <button
           className="icon-btn"
           ref={searchButtonRef}
-          aria-label="Bu sohbette ara"
+          aria-label={t.thread.search}
           aria-expanded={search.open}
-          title="Bu sohbette ara"
+          title={t.thread.search}
           onClick={() => (search.open ? closeSearch() : search.openSearch())}
         >
           <Search size={20} aria-hidden="true" />
         </button>
         <ActionMenu
-          label="Sohbet seçenekleri"
+          label={t.thread.options}
           buttonClassName={() => "icon-btn"}
           items={headerItems}
         />
@@ -410,26 +411,26 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
         onScroll={(e) => setAwayFromBottom(e.currentTarget.scrollTop < -240)}
       >
         {awayFromBottom && (
-          <button className="icon-btn jump" aria-label="En yeni mesaja git" onClick={scrollToBottom}>
+          <button className="icon-btn jump" aria-label={t.thread.jumpToLatest} onClick={scrollToBottom}>
             <ArrowDown size={20} aria-hidden="true" />
           </button>
         )}
-        <div className="thread__inner" role="log" aria-label={`${title} mesajları`} aria-live="polite">
+        <div className="thread__inner" role="log" aria-label={t.thread.messagesOf(title)} aria-live="polite">
           {hasNextPage && <div className="thread__sentinel" ref={sentinelRef} />}
-          {isFetchingNextPage && <div className="thread__loading">Eski mesajlar yükleniyor…</div>}
-          {messagesQuery.isPending && <div className="thread__loading">Mesajlar yükleniyor…</div>}
+          {isFetchingNextPage && <div className="thread__loading">{t.thread.loadingOlder}</div>}
+          {messagesQuery.isPending && <div className="thread__loading">{t.thread.loadingMessages}</div>}
           {messagesQuery.isError && (
             <div className="thread__loading">
-              Mesajlar yüklenemedi.{" "}
+              {t.thread.loadFailed}{" "}
               <button className="text-btn" onClick={() => messagesQuery.refetch()}>
-                Tekrar deneyin
+                {t.common.retryPlease}
               </button>
             </div>
           )}
           {messagesQuery.isSuccess && !hasNextPage && (
             <button className="thread__e2e" onClick={() => setSecurityOpen(true)}>
               <Lock size={14} aria-hidden="true" />
-              Mesajlar uçtan uca şifrelidir. Bu sohbetin dışındaki hiç kimse okuyamaz.
+              {t.thread.e2eNotice}
             </button>
           )}
 
@@ -482,17 +483,17 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
                 <div className="msg__meta">
                   <span className="msg__failed">{message.error}</span>
                   <button className="text-btn" onClick={() => void retry(message)}>
-                    Tekrar gönder
+                    {t.thread.resend}
                   </button>
                   <button className="text-btn" onClick={() => discard(message)}>
-                    Vazgeç
+                    {t.common.cancel}
                   </button>
                 </div>
               ) : (
                 <div className="msg__meta" role="status">
                   {message.progress !== undefined && message.progress < 1
-                    ? `Yükleniyor %${Math.round(message.progress * 100)}`
-                    : "Gönderiliyor…"}
+                    ? t.thread.uploading(Math.round(message.progress * 100))
+                    : t.thread.sending}
                 </div>
               )}
             </div>
@@ -505,9 +506,9 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
       </div>
       {changedKeys.map((state) => (
         <div className="key-banner" role="status" key={state.userId}>
-          <span>{memberName(state.userId)} kişisinin güvenlik kodu değişti.</span>
+          <span>{t.thread.keyChanged(memberName(state.userId))}</span>
           <button className="text-btn" onClick={() => setSecurityOpen(true)}>
-            Kodu gör
+            {t.thread.viewCode}
           </button>
           <button
             className="text-btn"
@@ -516,7 +517,7 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
               await client.invalidateQueries({ queryKey: queryKeys.memberKeys() });
             }}
           >
-            Tamam
+            {t.common.ok}
           </button>
         </div>
       ))}
@@ -524,27 +525,27 @@ function Conversation({ conversation, myId }: { conversation: ConversationSummar
         <div className="key-banner" role="alert">
           <span className="msg__failed">{reactionError}</span>
           <button className="text-btn" onClick={() => setReactionError(null)}>
-            Tamam
+            {t.common.ok}
           </button>
         </div>
       )}
       {iBlocked && other && (
         <div className="key-banner" role="status">
-          <span>Bu kişiyi engellediniz.</span>
+          <span>{t.thread.youBlocked}</span>
           <button className="text-btn" onClick={() => toggleBlock(other)}>
-            Engeli kaldır
+            {t.thread.unblock}
           </button>
         </div>
       )}
       {accountDeleted && (
         <div className="key-banner" role="status">
-          Bu kişi hesabını sildi. Bu sohbete artık mesaj gönderilemez.
+          {t.thread.accountDeletedBanner}
         </div>
       )}
       {missingKeys.length > 0 && (
         <div className="key-banner" role="status">
-          {missingKeys.length === 1 ? memberName(missingKeys[0].userId) : `${missingKeys.length} kişi`} henüz şifrelemeyi
-          etkinleştirmedi. Hesabına bir kez giriş yapınca mesaj gönderebilirsiniz.
+          {missingKeys.length === 1 ? memberName(missingKeys[0].userId) : t.thread.missingKeysMany(missingKeys.length)}
+          {t.thread.missingKeysSuffix}
         </div>
       )}
       <Composer
@@ -587,7 +588,7 @@ function ForwardedLabel() {
   return (
     <div className="bubble__forwarded">
       <Forward size={14} aria-hidden="true" />
-      İletildi
+      {t.thread.forwarded}
     </div>
   );
 }
@@ -596,11 +597,11 @@ function ReplyQuote({ reply, memberName, onJump }: { reply: ReplyRef; memberName
   const content = (
     <>
       <span className="bubble__reply-name">{memberName(reply.senderId)}</span>
-      <span className="bubble__reply-text">{reply.preview || "Mesaj"}</span>
+      <span className="bubble__reply-text">{reply.preview || t.thread.replyFallback}</span>
     </>
   );
   return onJump ? (
-    <button type="button" className="bubble__reply" onClick={onJump} aria-label={`Yanıtlanan mesaja git: ${reply.preview}`}>
+    <button type="button" className="bubble__reply" onClick={onJump} aria-label={t.thread.jumpToReply(reply.preview)}>
       {content}
     </button>
   ) : (
@@ -633,7 +634,7 @@ function ReactionBar({
             type="button"
             className={`reaction${active ? " reaction--mine" : ""}`}
             title={names}
-            aria-label={`${emoji} ${userIds.length}: ${names}${active ? ". Kaldırmak için dokunun" : ""}`}
+            aria-label={t.thread.reactionLabel(emoji, userIds.length, names, active)}
             aria-pressed={active}
             onClick={() => onReact(active ? null : emoji)}
           >
@@ -692,10 +693,10 @@ function MessageRow({
           {security === "deleted" ? (
             <span className="bubble__deleted">
               <Ban size={14} aria-hidden="true" />
-              Bu mesaj silindi
+              {t.thread.deleted}
             </span>
           ) : security === "failed" ? (
-            "Bu mesaj çözülemedi."
+            t.thread.failed
           ) : (
             <>
               {message.forwarded && <ForwardedLabel />}
@@ -726,8 +727,8 @@ function MessageRow({
         <div className="msg__meta">
           <span>
             <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>
-            {message.edited && " · Düzenlendi"}
-            {seen && " · Görüldü"}
+            {message.edited && t.thread.edited}
+            {seen && t.thread.seen}
           </span>
         </div>
       )}

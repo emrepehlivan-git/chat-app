@@ -12,6 +12,7 @@ import { useChatStore } from "@/stores/chat-store";
 import { Avatar } from "./avatar";
 import { useMe } from "./chat-shell";
 import { ModalDialog } from "./modal-dialog";
+import { t } from "@/lib/i18n";
 
 export function ProfileDialog() {
   const open = useChatStore((s) => s.profileOpen);
@@ -19,7 +20,7 @@ export function ProfileDialog() {
 
   return (
     <ModalDialog open={open} onClose={() => setOpen(false)} labelledBy="profile-title" tall>
-      {/* Her açılışta form durumu sıfırlansın. */}
+      {/* Reset the form state on every open. */}
       {open && <ProfileForm onClose={() => setOpen(false)} />}
     </ModalDialog>
   );
@@ -57,7 +58,7 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
   const usernameChanged = normalizedUsername !== null && normalizedUsername !== me.username;
   const nameChanged = parsedName.success && parsedName.data !== me.displayName;
 
-  // Benzersizlik yazarken denetlenir; kesin karar kaydederken veritabanı kısıtında verilir.
+  // Uniqueness is checked while typing; the database constraint decides for certain on save.
   const debouncedUsername = useDebouncedValue(normalizedUsername, 300);
   const availability = useQuery({
     queryKey: queryKeys.usernameAvailable(debouncedUsername ?? ""),
@@ -89,7 +90,7 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
       setSaved(true);
     },
     onError: (error) => {
-      // Denetimden sonra başkası almış olabilir; bu ada dönülürse de alınmış görünsün.
+      // Someone may have taken it after the check; show it as taken if the user returns to this name.
       if (error instanceof ApiError && error.status === 409 && normalizedUsername) {
         client.setQueryData(queryKeys.usernameAvailable(normalizedUsername), { available: false });
       }
@@ -113,7 +114,7 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
     }
   };
 
-  /** Değişiklik yapılınca önceki kayıt sonucu ve sunucu hatası ekrandan kalkar. */
+  /** Any change clears the previous save result and server error from the screen. */
   const edit = (apply: (value: string) => void) => (value: string) => {
     apply(value);
     setSaved(false);
@@ -126,13 +127,13 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
 
   const nameHint = fieldError("displayName") ?? (parsedName.success ? null : { text: parsedName.error.issues[0].message, tone: "error" as const });
 
-  let usernameHint: Hint = { text: "Yalnızca İngilizce harf, rakam ve _. Girişte bunu kullanırsınız." };
+  let usernameHint: Hint = { text: t.profile.usernameRules };
   if (!parsedUsername.success) usernameHint = { text: parsedUsername.error.issues[0].message, tone: "error" };
   else if (fieldError("username")) usernameHint = fieldError("username")!;
-  else if (checking) usernameHint = { text: "Kontrol ediliyor…" };
-  else if (taken) usernameHint = { text: "Bu kullanıcı adı alınmış.", tone: "error" };
-  else if (usernameChanged && availability.isError) usernameHint = { text: "Şu an kontrol edilemedi. Kaydederken yine denetlenecek." };
-  else if (usernameChanged && availability.data?.available) usernameHint = { text: "Bu kullanıcı adı uygun. Girişte bunu kullanacaksınız.", tone: "ok" };
+  else if (checking) usernameHint = { text: t.profile.checking };
+  else if (taken) usernameHint = { text: t.errors.account.usernameTaken, tone: "error" };
+  else if (usernameChanged && availability.isError) usernameHint = { text: t.profile.checkFailed };
+  else if (usernameChanged && availability.data?.available) usernameHint = { text: t.profile.available, tone: "ok" };
 
   const parsedNewPassword = passwordSchema.safeParse(newPassword);
   const newPasswordHint: Hint | null =
@@ -165,9 +166,9 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
     <form className="dialog__form" onSubmit={onSubmit} noValidate>
       <div className="dialog__head">
         <h2 className="dialog__title" id="profile-title">
-          Profil
+          {t.profile.title}
         </h2>
-        <button type="button" className="icon-btn" aria-label="Pencereyi kapat" onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t.common.close} onClick={onClose}>
           <X size={20} aria-hidden="true" />
         </button>
       </div>
@@ -182,7 +183,7 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
         </div>
 
         <label className="field">
-          <span className="field__label">Adınız</span>
+          <span className="field__label">{t.profile.displayName}</span>
           <input
             className="input"
             name="displayName"
@@ -197,7 +198,7 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
         </label>
 
         <label className="field">
-          <span className="field__label">Kullanıcı adı</span>
+          <span className="field__label">{t.profile.username}</span>
           <input
             className="input"
             name="username"
@@ -217,9 +218,9 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
           <div className="profile__password-head">
             <div className="profile__password-text">
               <h3 className="field__label" id="profile-password-title">
-                Şifre
+                {t.profile.password}
               </h3>
-              <p className="field__hint">Değiştirince diğer cihazlardaki oturumlarınız kapanır.</p>
+              <p className="field__hint">{t.profile.passwordHint}</p>
             </div>
             <button
               type="button"
@@ -228,14 +229,14 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
               aria-controls="profile-password-fields"
               onClick={togglePasswordForm}
             >
-              {changingPassword ? "Gizle" : "Değiştir"}
+              {changingPassword ? t.profile.hide : t.profile.change}
             </button>
           </div>
 
           {changingPassword && (
             <div className="profile__password-fields" id="profile-password-fields">
               <label className="field">
-                <span className="field__label">Mevcut şifre</span>
+                <span className="field__label">{t.profile.currentPassword}</span>
                 <input
                   className="input"
                   type="password"
@@ -250,7 +251,7 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
               </label>
               <div className="profile__password-pair">
                 <label className="field">
-                  <span className="field__label">Yeni şifre</span>
+                  <span className="field__label">{t.profile.newPassword}</span>
                   <input
                     className="input"
                     type="password"
@@ -264,7 +265,7 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
                   <FieldHint id="profile-new-hint" hint={newPasswordHint} />
                 </label>
                 <label className="field">
-                  <span className="field__label">Yeni şifre (tekrar)</span>
+                  <span className="field__label">{t.profile.confirmPassword}</span>
                   <input
                     className="input"
                     type="password"
@@ -277,7 +278,7 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
                   />
                   <FieldHint
                     id="profile-confirm-hint"
-                    hint={passwordMismatch ? { text: "Şifreler aynı değil.", tone: "error" } : null}
+                    hint={passwordMismatch ? { text: t.profile.mismatch, tone: "error" } : null}
                   />
                 </label>
               </div>
@@ -293,13 +294,13 @@ function ProfileForm({ onClose }: { onClose: () => void }) {
       )}
       <div className="dialog__actions">
         <span className="dialog__saved" role="status">
-          {saved && "Profiliniz güncellendi."}
+          {saved && t.profile.saved}
         </span>
         <button type="button" className="btn btn--secondary" onClick={onClose}>
-          {saved ? "Kapat" : "Vazgeç"}
+          {saved ? t.profile.close : t.common.cancel}
         </button>
         <button className="btn btn--primary" disabled={!canSave}>
-          Kaydet
+          {t.common.save}
         </button>
       </div>
     </form>

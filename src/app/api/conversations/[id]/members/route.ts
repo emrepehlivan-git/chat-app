@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { getCurrentUser, jsonError, unauthorized } from "@/lib/auth";
+import { t } from "@/lib/i18n";
 import { logger } from "@/lib/logger";
 import { hitLimit } from "@/lib/rate-limit";
 import { addMembersSchema, GROUP_MEMBER_MAX } from "@/lib/validation";
@@ -10,7 +11,7 @@ import { addGroupMembers, blockedAmong, getMemberIds, GroupFullError } from "@/s
 import { emitConversationNew, emitConversationUpdated } from "@/server/conversation-events";
 import { requireGroup } from "@/server/group-guard";
 
-/** Gruba üye ekler. Yalnızca yöneticiler; eklenenler eski mesajları görmez. */
+/** Adds members to a group. Admins only; new members do not see older messages. */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const me = await getCurrentUser();
   if (!me) return unauthorized();
@@ -18,30 +19,30 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const guard = await requireGroup((await context.params).id, me, { admin: true });
   if ("error" in guard) return guard.error;
   if (hitLimit(`group-add:${me.id}`, 20, 10 * 60 * 1000)) {
-    return jsonError("Çok fazla kişi eklediniz. Biraz sonra tekrar deneyin.", 429);
+    return jsonError(t.errors.group.tooManyAdded, 429);
   }
 
   const parsed = addMembersSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return jsonError(parsed.error.issues[0]?.message ?? "Bilgiler geçersiz.", 400);
+  if (!parsed.success) return jsonError(parsed.error.issues[0]?.message ?? t.errors.invalidInput, 400);
   const requested = [...new Set(parsed.data.userIds)].filter((id) => id !== me.id);
-  if (requested.length === 0) return jsonError("En az bir kişi seçin.", 400);
+  if (requested.length === 0) return jsonError(t.validation.pickAtLeastOne, 400);
 
   const found = await db.select({ id: users.id }).from(users).where(inArray(users.id, requested));
-  if (found.length !== requested.length) return jsonError("Seçilen kişilerden biri bulunamadı.", 400);
+  if (found.length !== requested.length) return jsonError(t.errors.conversation.someoneNotFound, 400);
   if ((await blockedAmong(me.id, requested)).size > 0) {
-    return jsonError("Seçilen kişilerden biri gruba eklenemiyor.", 403);
+    return jsonError(t.errors.group.cannotAdd, 403);
   }
 
   let added: string[];
   try {
     added = await addGroupMembers(guard.conversationId, requested);
   } catch (error) {
-    if (error instanceof GroupFullError) return jsonError(`Bir grupta en fazla ${GROUP_MEMBER_MAX} kişi olabilir.`, 400);
+    if (error instanceof GroupFullError) return jsonError(t.errors.group.full(GROUP_MEMBER_MAX), 400);
     throw error;
   }
 
   if (added.length > 0) {
-    logger.info("Gruba üye eklendi", { conversationId: guard.conversationId, userId: me.id, count: added.length });
+    logger.info("Members added to group", { conversationId: guard.conversationId, userId: me.id, count: added.length });
     const memberIds = await getMemberIds(guard.conversationId);
     emitConversationNew(guard.conversationId, added);
     emitConversationUpdated(

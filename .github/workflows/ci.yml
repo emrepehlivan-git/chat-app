@@ -20,7 +20,7 @@ jobs:
         env:
           POSTGRES_USER: chat
           POSTGRES_PASSWORD: chat
-          # Veritabanı testleri adında "test" geçmeyen veritabanında çalışmayı reddeder.
+          # Database tests refuse to run against a database whose name does not contain "test".
           POSTGRES_DB: chat_test
         ports:
           - 5432:5432
@@ -46,21 +46,24 @@ jobs:
 
       - run: npm ci
 
-      - name: Tip kontrolü
+      - name: Typecheck
         run: npm run typecheck
 
-      - name: Birim ve şifreleme testleri
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit and crypto tests
         run: npm test
 
-      - name: Veritabanı testleri
+      - name: Database tests
         run: npm run test:db
 
-      - name: Migration'lar şema ile uyumlu
-        # Şema değişip migration üretilmediyse yeni dosya oluşur ve adım başarısız olur.
+      - name: Migrations match the schema
+        # If the schema changed without a generated migration, a new file appears and the step fails.
         run: |
           npx drizzle-kit generate --name ci-check
           git status --porcelain drizzle
           test -z "$(git status --porcelain drizzle)"
 
-      - name: Derleme
+      - name: Build
         run: npm run build

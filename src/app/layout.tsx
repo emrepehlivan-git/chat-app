@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Hanken_Grotesk, Instrument_Serif } from "next/font/google";
 import { connection } from "next/server";
 import { Providers } from "@/components/providers";
+import { t } from "@/lib/i18n";
 import "./globals.css";
 
 const body = Hanken_Grotesk({
@@ -19,8 +20,8 @@ const serif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: "Sohbet",
-  description: "Birebir ve grup mesajlaşma uygulaması.",
+  title: t.app.name,
+  description: t.app.description,
 };
 
 export const viewport: Viewport = {
@@ -31,10 +32,10 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  // CSP nonce'u istek başına üretilir (src/proxy.ts); statik önceden render edilen sayfa nonce taşıyamaz.
+  // The CSP nonce is generated per request (src/proxy.ts); a statically prerendered page cannot carry one.
   await connection();
   return (
-    <html lang="tr" className={`${body.variable} ${serif.variable}`}>
+    <html lang={t.htmlLang} className={`${body.variable} ${serif.variable}`}>
       <body>
         <Providers>{children}</Providers>
       </body>

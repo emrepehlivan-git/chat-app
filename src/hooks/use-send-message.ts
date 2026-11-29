@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { reuploadAttachment, uploadFile } from "@/lib/attachments";
 import { ApiError } from "@/lib/api-client";
+import { t } from "@/lib/i18n";
 import { applyMessageEdited, applyMessageToConversations, insertMessage, queryKeys } from "@/lib/chat-cache";
 import { decryptWireMessage, encryptForConversation, KeysBlockedError } from "@/lib/e2e/session";
 import { newClientId } from "@/lib/format";
@@ -21,10 +22,10 @@ import { type OutgoingAttachment, type PendingMessage, useChatStore } from "@/st
 
 const ACK_TIMEOUT_MS = 10_000;
 
-// Şifreleme eşzamansız; art arda yazılan mesajlar sunucuya yazıldıkları sırayla gitsin.
+// Encryption is async; messages typed in a row must reach the server in the order they were written.
 let encryptQueue: Promise<unknown> = Promise.resolve();
 
-// Yeniden denemede tamamlanan yüklemeler tekrarlanmasın.
+// Uploads completed before a retry must not be repeated.
 const uploads = new Map<string, Promise<Attachment[]>>();
 
 function uploadAll(message: PendingMessage) {
@@ -56,7 +57,7 @@ function uploadAll(message: PendingMessage) {
 }
 
 const errorText = (error: unknown) =>
-  error instanceof KeysBlockedError || error instanceof ApiError ? error.message : "Gönderilemedi.";
+  error instanceof KeysBlockedError || error instanceof ApiError ? error.message : t.chat.sendFailed;
 
 export type OutgoingMessage = {
   body: string;
@@ -74,7 +75,7 @@ const memberIdsOf = (client: ReturnType<typeof useQueryClient>, conversationId: 
 export function useSendMessage(myId: string) {
   const client = useQueryClient();
 
-  /** Mesaj kaydedilince true, başarısız olup "Tekrar gönder" durumuna düşünce false döner. */
+  /** Resolves true once the message is saved, false when it fails and falls back to "retry". */
   const emit = useCallback(
     async (message: PendingMessage): Promise<boolean> => {
       const { conversationId, clientId, body, forwarded, replyTo } = message;
@@ -82,7 +83,7 @@ export function useSendMessage(myId: string) {
       const memberIds = memberIdsOf(client, conversationId);
 
       try {
-        // Metin mesajı burada beklemez: yazılış sırası şifreleme kuyruğuna eşzamanlı olarak girer.
+        // Text messages do not wait here: their typing order enters the encryption queue synchronously.
         const attachments = message.attachments.length > 0 ? await uploadAll(message) : [];
         const content: MessageContent = { text: body, forwarded, attachments, ...(replyTo ? { replyTo } : {}) };
         const attachmentIds = attachments.map((a) => a.id);
@@ -98,14 +99,14 @@ export function useSendMessage(myId: string) {
         encryptQueue = encrypted.catch(() => undefined);
 
         let result = await emitEnvelope(await encrypted);
-        // Kişi anahtarını yeni değiştirdiyse veya üye listesi eskiyse önbellek yanlıştır: sunucunun bildirdiği
-        // üyelere, güncel anahtarlarla bir kez daha dene.
+        // If someone just changed their key or the member list is stale, the cache is wrong: retry once for
+        // the members the server reported, with fresh keys.
         if (!result.ok && result.code === "stale_keys") {
           if (result.memberIds) void client.invalidateQueries({ queryKey: queryKeys.conversations });
           result = await emitEnvelope(await encrypt(true, result.memberIds ?? memberIds));
         }
         if (!result.ok) {
-          // Sunucu ekleri kabul etmediyse yeniden denemede baştan yüklensin.
+          // If the server rejected the attachments, upload them again from scratch on retry.
           uploads.delete(clientId);
           store.markPendingFailed(conversationId, clientId, result.error);
           return false;
@@ -113,7 +114,7 @@ export function useSendMessage(myId: string) {
         uploads.delete(clientId);
         const saved = await decryptWireMessage(result.message);
         applyMessageToConversations(client, saved, myId);
-        // Mesaj önbelleğe girmeden bekleyen kopya kaldırılırsa balon bir an kaybolur.
+        // Removing the pending copy before the message is in the cache would make the bubble blink.
         void insertMessage(client, saved).finally(() => store.removePending(conversationId, clientId));
         return true;
       } catch (error) {
@@ -142,14 +143,14 @@ export function useSendMessage(myId: string) {
     [emit],
   );
 
-  /** Şifresi çözülmüş içerik hedef sohbetin üyeleri için yeniden şifrelenir. */
+  /** Decrypted content is re-encrypted for the target conversation's members. */
   const forward = useCallback(
     (conversationId: string, source: ChatMessage) =>
       send(conversationId, { body: source.body, attachments: source.attachments, forwarded: true }),
     [send],
   );
 
-  // Aynı clientId ile tekrar gönderilir; sunucu çift kayıt oluşturmaz.
+  // Resent with the same clientId; the server does not create a duplicate.
   const retry = useCallback(
     (message: PendingMessage) => {
       useChatStore.getState().retryPending(message.conversationId, message.clientId);
@@ -164,8 +165,8 @@ export function useSendMessage(myId: string) {
   }, []);
 
   /**
-   * Metni değiştirir. İçerik aynı clientId ile yeniden şifrelenir (imza buna bağlıdır); ekler, iletildi
-   * etiketi ve yanıt alıntısı korunur. Hata metni döner, başarıda null.
+   * Replaces the text. The content is re-encrypted with the same clientId (the signature depends on it);
+   * attachments, the forwarded label and the reply quote are kept. Returns an error message, or null on success.
    */
   const edit = useCallback(
     async (message: ChatMessage, text: string): Promise<string | null> => {
@@ -177,7 +178,7 @@ export function useSendMessage(myId: string) {
         ...(message.replyTo ? { replyTo: message.replyTo } : {}),
         edited: true,
       };
-      // Sonradan katılan üyeler eski mesajı görmez; sunucu ilk denemede mesajı görebilen kişileri bildirir.
+      // Later joiners do not see the old message; on the first attempt the server reports who can.
       const emitEdit = async (force: boolean, recipients = memberIds): Promise<SendAck> => {
         const envelope = await encryptForConversation(message.conversationId, recipients, message.clientId, content, force);
         return getSocket().timeout(ACK_TIMEOUT_MS).emitWithAck("message:edit", { messageId: message.id, envelope });
@@ -189,7 +190,7 @@ export function useSendMessage(myId: string) {
         applyMessageEdited(client, await decryptWireMessage(result.message));
         return null;
       } catch (error) {
-        return error instanceof KeysBlockedError ? error.message : "Mesaj düzenlenemedi. Bağlantınızı kontrol edin.";
+        return error instanceof KeysBlockedError ? error.message : t.chat.editFailedNetwork;
       }
     },
     [client],

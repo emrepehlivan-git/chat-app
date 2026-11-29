@@ -11,11 +11,12 @@ import { accounts, sessions, users, verifications } from "@/db/schema";
 import { getIO, sessionRoom } from "@/server/io";
 import { CLIENT_IP_HEADER } from "@/server/client-ip";
 import { logger } from "./logger";
+import { t } from "./i18n";
 import { hitLimit, resetLimit } from "./rate-limit";
 import type { PublicUser } from "./types";
 import { loginSchema, registerSchema } from "./validation";
 
-// next/headers kullanmaz; hem Next rotaları hem Socket.IO sunucusu bu modülü kullanır.
+// Does not use next/headers; both Next routes and the Socket.IO server use this module.
 
 const scryptAsync = promisify(scrypt) as (
   password: string,
@@ -23,7 +24,7 @@ const scryptAsync = promisify(scrypt) as (
   keylen: number,
 ) => Promise<Buffer>;
 
-// Better Auth'un varsayılanından farklı biçim; geçiş öncesi kayıtlı şifreler çalışmaya devam etsin diye korunur.
+// Differs from Better Auth's default format; kept so passwords stored before the migration keep working.
 async function hashPassword(password: string) {
   const salt = randomBytes(16);
   const key = await scryptAsync(password, salt, 64);
@@ -37,13 +38,13 @@ async function verifyPassword({ hash, password }: { hash: string; password: stri
   return timingSafeEqual(actual, expected);
 }
 
-// Better Auth e-postayı zorunlu tutar, uygulama kullanmaz. .invalid (RFC 2606) gerçek bir posta kutusuna çözümlenmez.
+// Better Auth requires an email the app never uses. .invalid (RFC 2606) never resolves to a real mailbox.
 export const syntheticEmail = (username: string) => `${username}@users.invalid`;
 
 const log = logger.child("auth");
 
-// Yalnızca kullanıcı adına bağlı bir sınır, başkasının yanlış denemeleriyle hesabı kilitlemeye izin verirdi.
-// Bu yüzden sayaç IP + kullanıcı adı çiftindedir; IP başına ayrı ve daha geniş bir sınır da toplu denemeyi keser.
+// A limit keyed on the username alone would let anyone lock an account with wrong attempts. So the
+// counter is keyed on IP + username; a separate, wider per-IP limit stops bulk guessing.
 const loginPairKey = (ip: string, name: unknown) => `login:${ip}:${String(name).trim().toLowerCase()}`;
 const LOGIN_PAIR_LIMIT = 10;
 const LOGIN_IP_LIMIT = 50;
@@ -67,21 +68,21 @@ export const auth = betterAuth({
     maxPasswordLength: 128,
     password: { hash: hashPassword, verify: verifyPassword },
   },
-  // Giriş yalnızca kullanıcı adıyla; profil alanları registerSchema'yı atlayarak değiştirilemesin.
-  // /list-sessions oturum belirteçlerini JavaScript'e açar, /delete-user ek dosyaları diskte bırakır;
-  // ikisinin yerine /api/sessions ve DELETE /api/users/me kullanılır.
+  // Sign-in is by username only; profile fields cannot be changed by bypassing registerSchema.
+  // /list-sessions exposes session tokens to JavaScript and /delete-user leaves attachments on disk;
+  // /api/sessions and DELETE /api/users/me replace them.
   disabledPaths: ["/sign-in/email", "/update-user", "/is-username-available", "/list-sessions", "/delete-user"],
   advanced: {
     cookiePrefix: "chat",
     useSecureCookies: process.env.COOKIE_SECURE === "true",
     database: { generateId: "uuid" },
-    // server.ts bu başlığı güvenilir değerle doldurur; oturum listesindeki IP de buradan gelir.
+    // server.ts fills this header with the trusted value; the IP in the session list comes from it too.
     ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
   },
   databaseHooks: {
     session: {
       delete: {
-        // Çıkış veya iptal edilen oturumun açık socket'leri de hemen kapansın.
+        // Sockets of a signed-out or revoked session close immediately as well.
         after: async (session) => {
           getIO()?.in(sessionRoom(session.id)).disconnectSockets(true);
         },
@@ -92,9 +93,9 @@ export const auth = betterAuth({
     before: createAuthMiddleware(async (ctx) => {
       if (ctx.path === "/sign-up/email") {
         if (hitLimit(`signup:${requestIp(ctx.headers)}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS)) {
-          log.warn("Kayıt sınırı aşıldı", { ip: requestIp(ctx.headers) });
+          log.warn("Sign-up limit exceeded", { ip: requestIp(ctx.headers) });
           throw new APIError("TOO_MANY_REQUESTS", {
-            message: "Bu ağdan çok fazla hesap açıldı. Bir saat sonra tekrar deneyin.",
+            message: t.errors.account.signupLimit,
           });
         }
         const parsed = registerSchema.safeParse({
@@ -104,7 +105,7 @@ export const auth = betterAuth({
         });
         if (!parsed.success) {
           throw new APIError("BAD_REQUEST", {
-            message: parsed.error.issues[0]?.message ?? "Bilgiler geçersiz.",
+            message: parsed.error.issues[0]?.message ?? t.errors.invalidInput,
           });
         }
         const { username, displayName, password } = parsed.data;
@@ -125,15 +126,15 @@ export const auth = betterAuth({
       if (ctx.path === "/sign-in/username") {
         const parsed = loginSchema.safeParse(ctx.body);
         if (!parsed.success) {
-          throw new APIError("BAD_REQUEST", { message: "Kullanıcı adı veya şifre hatalı." });
+          throw new APIError("BAD_REQUEST", { message: t.errors.account.loginFailed });
         }
         const ip = requestIp(ctx.headers);
         const pairLimited = hitLimit(loginPairKey(ip, parsed.data.username), LOGIN_PAIR_LIMIT, LOGIN_WINDOW_MS);
         const ipLimited = hitLimit(`login-ip:${ip}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
         if (pairLimited || ipLimited) {
-          log.warn("Giriş sınırı aşıldı", { ip, scope: ipLimited ? "ip" : "pair" });
+          log.warn("Sign-in limit exceeded", { ip, scope: ipLimited ? "ip" : "pair" });
           throw new APIError("TOO_MANY_REQUESTS", {
-            message: "Çok fazla deneme yapıldı. 15 dakika sonra tekrar deneyin.",
+            message: t.errors.tooManyAttempts15m,
           });
         }
         return { context: { ...ctx, body: { ...ctx.body, username: parsed.data.username } } };

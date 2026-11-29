@@ -21,7 +21,7 @@ COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/drizzle ./drizzle
-# Boş birim bu klasörün sahipliğini devralır; node kullanıcısı yazabilsin.
+# An empty volume inherits this directory's ownership; let the node user write to it.
 RUN mkdir -p /app/data/uploads && chown -R node:node /app/data
 USER node
 EXPOSE 3000

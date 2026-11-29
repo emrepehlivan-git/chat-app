@@ -1,8 +1,9 @@
 import { create } from "zustand";
+import { t } from "@/lib/i18n";
 import type { Attachment, ChatMessage, ReplyRef } from "@/lib/types";
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE } from "@/lib/validation";
 
-/** Yeni seçilen dosya veya iletilen mesajın mevcut eki. */
+/** A newly picked file, or an existing attachment of a message being forwarded. */
 export type OutgoingAttachment = File | Attachment;
 
 export type PendingMessage = {
@@ -15,7 +16,7 @@ export type PendingMessage = {
   createdAt: string;
   failed: boolean;
   error?: string;
-  /** Yükleme ilerlemesi, 0 ile 1 arasında. */
+  /** Upload progress, from 0 to 1. */
   progress?: number;
 };
 
@@ -24,19 +25,19 @@ export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 type ChatState = {
   connection: ConnectionStatus;
   onlineUserIds: Set<string>;
-  /** conversationId -> yazmakta olan kullanıcı kimlikleri */
+  /** conversationId -> ids of users currently typing */
   typing: Record<string, string[]>;
   drafts: Record<string, string>;
   draftFiles: Record<string, File[]>;
   draftFileErrors: Record<string, string | undefined>;
-  /** Sunucudan onay bekleyen veya gönderilemeyen mesajlar. */
+  /** Messages awaiting server confirmation or that failed to send. */
   pending: Record<string, PendingMessage[]>;
   newChatOpen: boolean;
   profileOpen: boolean;
   settingsOpen: boolean;
-  /** Yazma alanının üstünde gösterilen yanıt alıntısı. */
+  /** Reply quote shown above the composer. */
   replying: Record<string, ReplyRef | undefined>;
-  /** Düzenlenen mesaj ve düzenlemeye başlamadan önceki taslak. */
+  /** The message being edited and the draft from before editing started. */
   editing: Record<string, { message: ChatMessage; previousDraft: string } | undefined>;
 
   setConnection: (status: ConnectionStatus) => void;
@@ -44,7 +45,7 @@ type ChatState = {
   setUserOnline: (id: string, online: boolean) => void;
   setTyping: (conversationId: string, userId: string, isTyping: boolean) => void;
   setDraft: (conversationId: string, value: string) => void;
-  /** Sınırı aşan dosyalar eklenmez; neden sohbetin hata alanına yazılır. */
+  /** Files over the limit are not added; the reason goes to the conversation's error slot. */
   addDraftFiles: (conversationId: string, files: File[]) => void;
   removeDraftFile: (conversationId: string, index: number) => void;
   clearDraftFiles: (conversationId: string) => void;
@@ -59,7 +60,7 @@ type ChatState = {
   startReply: (conversationId: string, reply: ReplyRef) => void;
   cancelReply: (conversationId: string) => void;
   startEdit: (message: ChatMessage) => void;
-  /** Düzenleme bitince veya iptal edilince önceki taslak geri gelir. */
+  /** When editing ends or is cancelled, the previous draft comes back. */
   endEdit: (conversationId: string) => void;
 };
 
@@ -108,9 +109,9 @@ export const useChatStore = create<ChatState>((set) => ({
       const room = ATTACHMENTS_PER_MESSAGE - current.length;
       const error =
         fitting.length < files.length
-          ? "Dosya en fazla 50 MB olabilir."
+          ? t.errors.attachment.tooLarge
           : fitting.length > room
-            ? `Bir mesaja en fazla ${ATTACHMENTS_PER_MESSAGE} dosya eklenebilir.`
+            ? t.chat.tooManyFiles(ATTACHMENTS_PER_MESSAGE)
             : undefined;
       return {
         draftFiles: { ...state.draftFiles, [conversationId]: [...current, ...fitting.slice(0, Math.max(room, 0))] },
@@ -181,7 +182,7 @@ export const useChatStore = create<ChatState>((set) => ({
   startReply: (conversationId, reply) =>
     set((state) => ({
       replying: { ...state.replying, [conversationId]: reply },
-      // Yanıt ve düzenleme aynı anda olmaz.
+      // Reply and edit never happen at the same time.
       ...(state.editing[conversationId] ? endEditState(state, conversationId) : {}),
     })),
   cancelReply: (conversationId) =>

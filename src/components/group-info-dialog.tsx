@@ -13,6 +13,7 @@ import { type ActionMenuItem, ActionMenu } from "./action-menu";
 import { Avatar } from "./avatar";
 import { type ConfirmRequest, ConfirmDialog } from "./confirm-dialog";
 import { ModalDialog } from "./modal-dialog";
+import { t } from "@/lib/i18n";
 
 export function GroupInfoDialog({
   conversation,
@@ -54,9 +55,9 @@ function GroupInfo({
 
   const leave = () =>
     setConfirm({
-      title: "Gruptan ayrılınsın mı?",
-      body: "Grup listenizden kalkar ve yeni mesajları almazsınız. Tekrar katılmak için bir yöneticinin sizi eklemesi gerekir.",
-      action: "Gruptan ayrıl",
+      title: t.thread.leaveTitle,
+      body: t.thread.leaveBody,
+      action: t.thread.leave,
       danger: true,
       onConfirm: async () => {
         await api.removeMember(conversation.id, myId);
@@ -73,43 +74,43 @@ function GroupInfo({
       items.push(
         member.role === "admin"
           ? {
-              label: "Yöneticilikten çıkar",
+              label: t.group.demoteLabel,
               icon: ShieldOff,
               onSelect: () =>
                 setConfirm({
-                  title: `${member.displayName} yöneticilikten çıkarılsın mı?`,
-                  body: "Üye olarak kalır ama grubu yönetemez.",
-                  action: "Yöneticilikten çıkar",
+                  title: t.group.demoteTitle(member.displayName),
+                  body: t.group.demoteBody,
+                  action: t.group.demoteLabel,
                   onConfirm: () => api.setMemberRole(conversation.id, member.id, "member").then(refresh),
                 }),
             }
           : {
-              label: "Yönetici yap",
+              label: t.group.promoteLabel,
               icon: ShieldCheck,
               onSelect: () =>
                 setConfirm({
-                  title: `${member.displayName} yönetici yapılsın mı?`,
-                  body: "Yöneticiler üye ekleyip çıkarabilir, grubun adını değiştirebilir ve başka yönetici atayabilir.",
-                  action: "Yönetici yap",
+                  title: t.group.promoteTitle(member.displayName),
+                  body: t.group.promoteBody,
+                  action: t.group.promoteLabel,
                   onConfirm: () => api.setMemberRole(conversation.id, member.id, "admin").then(refresh),
                 }),
             },
         {
-          label: "Gruptan çıkar",
+          label: t.group.removeLabel,
           icon: UserMinus,
           danger: true,
           onSelect: () =>
             setConfirm({
-              title: `${member.displayName} gruptan çıkarılsın mı?`,
-              body: "Yeni mesajları almaz ve grup listesinden kalkar. Daha önce gördüğü mesajların kopyaları cihazından silinmez.",
-              action: "Gruptan çıkar",
+              title: t.group.removeTitle(member.displayName),
+              body: t.group.removeBody,
+              action: t.group.removeLabel,
               danger: true,
               onConfirm: () => api.removeMember(conversation.id, member.id).then(refresh),
             }),
         },
       );
     }
-    items.push({ label: "Şikâyet et", icon: Flag, onSelect: () => onReport(member) });
+    items.push({ label: t.thread.report, icon: Flag, onSelect: () => onReport(member) });
     return items;
   };
 
@@ -117,9 +118,9 @@ function GroupInfo({
     <div className="dialog__form">
       <div className="dialog__head">
         <h2 className="dialog__title" id="group-info-title">
-          Grup bilgisi
+          {t.group.title}
         </h2>
-        <button type="button" className="icon-btn" aria-label="Pencereyi kapat" onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t.common.close} onClick={onClose}>
           <X size={20} aria-hidden="true" />
         </button>
       </div>
@@ -129,12 +130,12 @@ function GroupInfo({
       <section className="group__section" aria-labelledby="group-members-title">
         <div className="group__section-head">
           <h3 className="field__label" id="group-members-title">
-            {conversation.members.length} üye
+            {t.group.members(conversation.members.length)}
           </h3>
           {isAdmin && !adding && conversation.members.length < GROUP_MEMBER_MAX && (
             <button type="button" className="btn btn--secondary btn--sm" onClick={() => setAdding(true)}>
               <UserPlus size={16} aria-hidden="true" />
-              Üye ekle
+              {t.group.addMember}
             </button>
           )}
         </div>
@@ -149,14 +150,14 @@ function GroupInfo({
                 <Avatar name={member.displayName} small />
                 <span className="person__text">
                   <span className="truncate" style={{ display: "block" }}>
-                    {member.id === myId ? "Siz" : member.displayName}
+                    {member.id === myId ? t.thread.you : member.displayName}
                   </span>
                   <span className="muted small">@{member.username}</span>
                 </span>
-                {member.role === "admin" && <span className="role-badge">Yönetici</span>}
+                {member.role === "admin" && <span className="role-badge">{t.group.admin}</span>}
                 {actions.length > 0 && (
                   <ActionMenu
-                    label={`${member.displayName} seçenekleri`}
+                    label={t.group.memberOptions(member.displayName)}
                     items={actions}
                     buttonClassName={() => "icon-btn"}
                     iconSize={18}
@@ -170,7 +171,7 @@ function GroupInfo({
 
       <button type="button" className="btn btn--danger btn--block" onClick={leave}>
         <LogOut size={16} aria-hidden="true" />
-        Gruptan ayrıl
+        {t.thread.leave}
       </button>
 
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
@@ -197,10 +198,10 @@ function GroupName({ conversation, editable }: { conversation: ConversationSumma
   if (!editable) {
     return (
       <div className="profile__identity">
-        <Avatar name={conversation.name ?? "Grup"} large />
+        <Avatar name={conversation.name ?? t.conversation.groupFallback} large />
         <div className="profile__identity-text">
-          <div className="profile__name truncate">{conversation.name ?? "Grup"}</div>
-          <div className="muted small">Grubun adını yalnızca yöneticiler değiştirebilir.</div>
+          <div className="profile__name truncate">{conversation.name ?? t.conversation.groupFallback}</div>
+          <div className="muted small">{t.group.renameHint}</div>
         </div>
       </div>
     );
@@ -209,7 +210,7 @@ function GroupName({ conversation, editable }: { conversation: ConversationSumma
   return (
     <form className="group__name" onSubmit={onSubmit}>
       <label className="field" style={{ flex: 1 }}>
-        <span className="field__label">Grup adı</span>
+        <span className="field__label">{t.group.name}</span>
         <input
           className="input"
           value={name}
@@ -221,11 +222,11 @@ function GroupName({ conversation, editable }: { conversation: ConversationSumma
           aria-invalid={!parsed.success}
         />
         <span className={`field__hint${save.error || !parsed.success ? " field__hint--error" : ""}`} aria-live="polite">
-          {!parsed.success ? parsed.error.issues[0].message : (save.error?.message ?? (save.isSuccess ? "Kaydedildi." : ""))}
+          {!parsed.success ? parsed.error.issues[0].message : (save.error?.message ?? (save.isSuccess ? t.group.saved : ""))}
         </span>
       </label>
       <button className="btn btn--secondary" disabled={!changed || save.isPending}>
-        Kaydet
+        {t.common.save}
       </button>
     </form>
   );
@@ -268,14 +269,14 @@ function AddMembers({ conversation, onDone }: { conversation: ConversationSummar
         type="search"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Ad veya kullanıcı adı"
-        aria-label="Eklenecek kişiyi arayın"
+        placeholder={t.newChat.searchPlaceholder}
+        aria-label={t.group.addSearch}
         autoFocus
       />
       <div className="people people--compact">
-        {users.isPending && <p className="muted small">Kişiler aranıyor…</p>}
+        {users.isPending && <p className="muted small">{t.newChat.searching}</p>}
         {candidates?.length === 0 && (
-          <p className="muted small">{query ? "Eklenebilecek kişi bulunamadı." : "Ad veya kullanıcı adıyla arayın."}</p>
+          <p className="muted small">{query ? t.group.noCandidates : t.newChat.searchHint}</p>
         )}
         {candidates?.map((user) => (
           <label className="person" key={user.id}>
@@ -290,7 +291,7 @@ function AddMembers({ conversation, onDone }: { conversation: ConversationSummar
           </label>
         ))}
       </div>
-      <p className="field__hint">Yeni üyeler, eklendikleri andan önceki mesajları göremez.</p>
+      <p className="field__hint">{t.group.newMembersHint}</p>
       {add.error && (
         <p className="form-error" role="alert">
           {add.error.message}
@@ -298,7 +299,7 @@ function AddMembers({ conversation, onDone }: { conversation: ConversationSummar
       )}
       <div className="group__add-actions">
         <button type="button" className="btn btn--secondary" onClick={onDone} disabled={add.isPending}>
-          Vazgeç
+          {t.common.cancel}
         </button>
         <button
           type="button"
@@ -306,7 +307,7 @@ function AddMembers({ conversation, onDone }: { conversation: ConversationSummar
           disabled={selected.size === 0 || add.isPending}
           onClick={() => add.mutate()}
         >
-          {selected.size > 0 ? `${selected.size} kişiyi ekle` : "Ekle"}
+          {selected.size > 0 ? t.group.addMany(selected.size) : t.group.add}
         </button>
       </div>
     </div>

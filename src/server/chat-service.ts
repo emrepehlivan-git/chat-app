@@ -27,8 +27,8 @@ type MessageRow = typeof messages.$inferSelect;
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 /**
- * Transaction içinden çağrılan yardımcılar aynı bağlantıyı kullanmalı. Global `db` ile çağrılırsa her
- * transaction havuzdan ikinci bir bağlantı bekler; havuz dolunca hepsi birbirini bekleyip kilitlenir.
+ * Helpers called inside a transaction must reuse its connection. Called with the global `db`, every
+ * transaction would wait for a second pooled connection; once the pool is full they all deadlock.
  */
 type Executor = typeof db | Tx;
 
@@ -61,7 +61,7 @@ async function reactionsFor(messageIds: number[]) {
   return byMessage;
 }
 
-/** "Benden sil" ile gizlenen ve sohbet temizlenirken kalan mesajlar bu kullanıcıya görünmez. */
+/** Messages hidden with "delete for me" or left behind by a conversation clear are invisible to this user. */
 const visibleTo = (userId: string) =>
   and(
     notExists(
@@ -77,7 +77,7 @@ const visibleTo = (userId: string) =>
     ), 0)`,
   );
 
-/** Bildirilen ekler gönderene ve bu sohbete ait değilse veya başka mesajda kullanıldıysa fırlatılır. */
+/** Thrown when an attachment does not belong to the sender and conversation, or is already used. */
 export class AttachmentLinkError extends Error {}
 
 export async function getMemberIds(conversationId: string, executor: Executor = db) {
@@ -88,7 +88,7 @@ export async function getMemberIds(conversationId: string, executor: Executor = 
   return rows.map((r) => r.userId);
 }
 
-/** Kullanıcıyla en az bir sohbeti paylaşan diğer kullanıcılar. */
+/** Other users sharing at least one conversation with this user. */
 export async function getContactIds(userId: string) {
   const rows = await db
     .selectDistinct({ userId: conversationMembers.userId })
@@ -108,7 +108,7 @@ export async function getContactIds(userId: string) {
   return rows.map((r) => r.userId);
 }
 
-/** Sohbet üyeleri ve güncel anahtar kimlikleri. Anahtarı olmayan üyede keyId null olur. */
+/** Conversation members and their current key ids. A member without a key has keyId null. */
 export async function getMemberKeys(conversationId: string) {
   return db
     .select({ userId: conversationMembers.userId, keyId: userKeys.keyId })
@@ -121,9 +121,9 @@ export async function getMemberKeys(conversationId: string) {
 }
 
 /**
- * Mesajı görebilen üyeler ve güncel anahtarları: mesajdan sonra katılanlar, sohbeti o mesajdan sonra
- * temizleyenler ve mesajı "benden sil" ile gizleyenler hariç. Düzenleme yalnızca bunlara şifrelenir ve
- * mesajla ilgili olaylar yalnızca bunlara gider; sonradan katılan biri eski bir mesajı böyle öğrenemesin.
+ * Members who can see the message, with their current keys: excludes those who joined after it, cleared
+ * the conversation after it, or hid it with "delete for me". Edits are encrypted only for these people
+ * and message events go only to them, so a later joiner cannot learn an older message this way.
  */
 export async function getMessageAudience(conversationId: string, messageId: number) {
   return db
@@ -262,7 +262,7 @@ export async function saveMessage({
       .returning();
 
     if (inserted.length === 0) {
-      // Aynı clientId ile yeniden deneme: mevcut kaydı döndür.
+      // Retry with the same clientId: return the existing row.
       const [existing] = await tx
         .select()
         .from(messages)
@@ -297,7 +297,7 @@ export async function saveMessage({
       .update(conversations)
       .set({ lastMessageAt: row.createdAt })
       .where(eq(conversations.id, input.conversationId));
-    // Silinen sohbet, WhatsApp'taki gibi yeni mesajla listeye geri döner.
+      // Like WhatsApp, a deleted conversation comes back to the list with a new message.
     await tx
       .update(conversationMembers)
       .set({ hiddenAt: null })
@@ -319,7 +319,7 @@ export type DeleteForEveryoneResult =
   | { ok: true; conversationId: string; changed: boolean; attachmentIds: string[] }
   | { ok: false; reason: "not_found" | "forbidden" | "expired" };
 
-/** İçeriği kalıcı olarak temizler. Silinen eklerin kimlikleri, dosyaları diskten de kalksın diye döner. */
+/** Wipes the content permanently. Returns removed attachment ids so their files are deleted too. */
 export async function deleteMessageForEveryone(messageId: number, userId: string): Promise<DeleteForEveryoneResult> {
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(messages).where(eq(messages.id, messageId)).limit(1).for("update");
@@ -348,7 +348,7 @@ export async function deleteMessageForEveryone(messageId: number, userId: string
   });
 }
 
-/** Mesajı yalnızca bu kullanıcının görünümünden kaldırır. Erişimi yoksa null döner. */
+/** Removes the message from this user's view only. Returns null without access. */
 export async function hideMessage(messageId: number, userId: string) {
   const [row] = await db
     .select({ conversationId: messages.conversationId })
@@ -361,8 +361,8 @@ export async function hideMessage(messageId: number, userId: string) {
 }
 
 /**
- * Sohbetin şu ana kadarki mesajlarını yalnızca bu kullanıcıdan gizler; diğer üyeler etkilenmez.
- * `hide` ile sohbet listeden de kalkar ("Sohbeti sil"). Üye değilse false döner.
+ * Hides the conversation's messages so far from this user only; other members are unaffected.
+ * With `hide` the conversation also leaves the list ("delete chat"). Returns false for non-members.
  */
 export async function clearConversation(conversationId: string, userId: string, hide: boolean) {
   const lastId = sql`coalesce((
@@ -371,8 +371,8 @@ export async function clearConversation(conversationId: string, userId: string, 
   const updated = await db
     .update(conversationMembers)
     .set({
-      // Okuma imleci değişmez: silmek karşı tarafa "görüldü" göstermesin. Okunmamış sayacı
-      // zaten yalnızca görünen mesajları sayar.
+      // The read cursor stays put: deleting must not show the other side as "seen". The unread
+      // counter already counts visible messages only.
       clearedMessageId: sql`greatest(${conversationMembers.clearedMessageId}, ${lastId})`,
       ...(hide ? { hiddenAt: new Date() } : {}),
     })
@@ -383,7 +383,7 @@ export async function clearConversation(conversationId: string, userId: string, 
   return updated.length > 0;
 }
 
-/** Sohbeti silen kişi aynı kişiyle yeniden sohbet açınca boş sohbet listesine geri gelir. */
+/** When someone who deleted a chat opens it again with the same person, it returns to the list empty. */
 export async function unhideConversation(conversationId: string, userId: string) {
   await db
     .update(conversationMembers)
@@ -393,7 +393,7 @@ export async function unhideConversation(conversationId: string, userId: string)
     );
 }
 
-/** Okuma imlecini yalnızca ileri ve yalnızca sohbette gerçekten var olan bir mesaja taşır. */
+/** Moves the read cursor forward only, and only to a message that exists in the conversation. */
 export async function markRead(conversationId: string, userId: string, messageId: number) {
   const [row] = await db
     .update(conversationMembers)
@@ -410,7 +410,7 @@ export async function markRead(conversationId: string, userId: string, messageId
   return row?.lastReadMessageId ?? null;
 }
 
-/** `allowCreate` false ise yalnızca mevcut sohbet döner, yoksa null. */
+/** With `allowCreate` false only an existing conversation is returned, otherwise null. */
 export async function createDirectConversation(userId: string, otherUserId: string, allowCreate = true) {
   const directKey = [userId, otherUserId].sort().join(":");
   if (!allowCreate) {
@@ -470,9 +470,9 @@ export async function createGroupConversation(userId: string, name: string, memb
 }
 
 // ---------------------------------------------------------------------------------------------
-// Engelleme
+// Blocking
 
-/** İki kişiden biri diğerini engellediyse true. */
+/** True if either person has blocked the other. */
 export async function isBlockedBetween(a: string, b: string) {
   const [row] = await db
     .select({ blockerId: userBlocks.blockerId })
@@ -487,7 +487,7 @@ export async function isBlockedBetween(a: string, b: string) {
   return Boolean(row);
 }
 
-/** `userId` ile `others` arasında herhangi bir yönde engel olan kişiler. */
+/** People in `others` with a block in either direction with `userId`. */
 export async function blockedAmong(userId: string, others: string[]) {
   if (others.length === 0) return new Set<string>();
   const rows = await db
@@ -522,7 +522,7 @@ export async function unblockUser(blockerId: string, blockedId: string) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Sohbet bilgisi ve grup yönetimi
+// Conversation details and group management
 
 export async function getConversationInfo(conversationId: string, executor: Executor = db) {
   const [row] = await executor
@@ -546,8 +546,8 @@ export async function getMembership(conversationId: string, userId: string) {
 }
 
 /**
- * Grupta yönetici kalmadıysa en eski üyeyi yönetici yapar; üye kalmadıysa grubu siler.
- * Silinen grubun ek dosyalarının kimlikleri, diskten de kalksın diye döner.
+ * Makes the oldest member admin when no admin is left; deletes the group when no member is left.
+ * Returns the deleted group's attachment ids so their files are removed from disk too.
  */
 async function settleGroup(tx: Tx, conversationId: string) {
   const remaining = await tx
@@ -585,12 +585,12 @@ export async function renameGroup(conversationId: string, name: string) {
 export class GroupFullError extends Error {}
 
 /**
- * Yeni üyeler eski mesajları görmez: eski mesajlar onlara şifrelenmedi, ayrıca WhatsApp'taki gibi
- * katıldıkları andan önceki geçmiş onlardan gizlenir. Eklenen kimlikleri döndürür.
+ * New members do not see older messages: those were not encrypted for them, and as in WhatsApp the
+ * history before they joined is hidden from them. Returns the ids that were added.
  */
 export async function addGroupMembers(conversationId: string, userIds: string[]) {
   return db.transaction(async (tx) => {
-    // Aynı anda iki ekleme sınırı birlikte aşmasın.
+    // Two concurrent additions must not exceed the limit together.
     await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, conversationId)).for("update");
     const current = await tx
       .select({ userId: conversationMembers.userId })
@@ -618,7 +618,7 @@ export async function addGroupMembers(conversationId: string, userIds: string[])
   });
 }
 
-/** Üyeyi gruptan çıkarır (veya üye kendisi ayrılır). */
+/** Removes a member from the group (or the member leaves). */
 export async function removeGroupMember(conversationId: string, userId: string) {
   return db.transaction(async (tx) => {
     await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, conversationId)).for("update");
@@ -629,7 +629,7 @@ export async function removeGroupMember(conversationId: string, userId: string) 
       )
       .returning({ userId: conversationMembers.userId });
     if (removed.length === 0) return null;
-    // Ayrılan kişinin gönderilmemiş yüklemeleri bu sohbette kalmasın.
+    // Unsent uploads of the leaving member must not stay in this conversation.
     const unsent = await tx
       .delete(attachments)
       .where(
@@ -645,7 +645,7 @@ export async function removeGroupMember(conversationId: string, userId: string) 
   });
 }
 
-/** Son yöneticinin yetkisi alınamaz; grup yöneticisiz kalmasın. */
+/** The last admin cannot be demoted; a group must never be left without an admin. */
 export async function setMemberRole(conversationId: string, userId: string, role: MemberRole) {
   return db.transaction(async (tx) => {
     await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, conversationId)).for("update");
@@ -667,7 +667,7 @@ export async function setMemberRole(conversationId: string, userId: string, role
   });
 }
 
-/** Hesap silinince kişinin üyesi olduğu grupları toparlar (yönetici atar, boşsa siler). Silmeyle aynı transaction'da çalışır. */
+/** After an account deletion, settles the person's groups (assigns an admin, deletes empty ones). Runs in the deletion's transaction. */
 export async function settleConversationsAfterLeave(tx: Tx, conversationIds: string[]) {
   const results: { conversationId: string; deleted: boolean; memberIds: string[]; attachmentIds: string[] }[] = [];
   for (const conversationId of conversationIds) {
@@ -693,13 +693,13 @@ export async function settleConversationsAfterLeave(tx: Tx, conversationIds: str
 }
 
 // ---------------------------------------------------------------------------------------------
-// Düzenleme ve tepkiler
+// Edits and reactions
 
 export type EditResult =
   | { ok: true; message: WireMessage }
   | { ok: false; reason: "not_found" | "forbidden" | "expired" | "deleted" };
 
-/** Yalnızca gönderen, süre içinde ve şifreli bir mesajı düzenleyebilir; yeni zarf eskisinin yerine geçer. */
+/** Only the sender may edit, within the window and only an encrypted message; the new envelope replaces the old. */
 export async function editMessage(messageId: number, userId: string, envelope: MessageEnvelope): Promise<EditResult> {
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(messages).where(eq(messages.id, messageId)).limit(1).for("update");
@@ -731,11 +731,11 @@ export async function getMessageMeta(messageId: number) {
   return row ?? null;
 }
 
-/** Tepkiyi koyar, değiştirir veya (emoji null) kaldırır. Mesaja erişim yoksa null döner. */
+/** Sets, changes or (with emoji null) removes a reaction. Returns null without access to the message. */
 export async function setReaction(messageId: number, userId: string, emoji: string | null) {
   const meta = await getMessageMeta(messageId);
   if (!meta || meta.deletedAt || !(await isMember(meta.conversationId, userId))) return null;
-  // Gizlenmiş veya temizlenmiş mesaja tepki verilemesin.
+  // Hidden or cleared messages cannot be reacted to.
   const [visible] = await db
     .select({ id: messages.id })
     .from(messages)

@@ -12,6 +12,7 @@ import type { ChatMessage } from "@/lib/types";
 import { FORWARD_TARGET_MAX } from "@/lib/validation";
 import { Avatar } from "./avatar";
 import { ModalDialog } from "./modal-dialog";
+import { t } from "@/lib/i18n";
 
 export function ForwardDialog({
   message,
@@ -87,27 +88,26 @@ function ForwardForm({
   };
 
   const closeButton = (
-    <button type="button" className="icon-btn" aria-label="Pencereyi kapat" onClick={onClose}>
+    <button type="button" className="icon-btn" aria-label={t.common.close} onClick={onClose}>
       <X size={20} aria-hidden="true" />
     </button>
   );
 
-  // Tekrar göndermek başarılı sohbetlerde çift mesaj oluşturur; yeniden deneme o sohbetin içindedir.
+  // Resending would duplicate messages in the chats that succeeded; retrying happens inside that chat.
   if (failedCount > 0) {
     return (
       <div className="dialog__form">
         <div className="dialog__head">
           <h2 className="dialog__title" id="forward-title">
-            Mesaj iletilemedi
+            {t.forward.failedTitle}
           </h2>
           {closeButton}
         </div>
         <p className="form-error" role="alert">
-          {selected.size} sohbetten {failedCount} tanesine iletilemedi. O sohbetlerde “Tekrar gönder” ile yeniden
-          deneyebilirsiniz.
+          {t.forward.failedBody(selected.size, failedCount)}
         </p>
         <button type="button" className="btn btn--secondary btn--block" onClick={onClose}>
-          Kapat
+          {t.forward.close}
         </button>
       </div>
     );
@@ -117,25 +117,25 @@ function ForwardForm({
     <form className="dialog__form" onSubmit={onSubmit}>
       <div className="dialog__head">
         <h2 className="dialog__title" id="forward-title">
-          Mesajı ilet
+          {t.forward.title}
         </h2>
         {closeButton}
       </div>
       <p className="muted small truncate">{messagePreview(message)}</p>
       <label className="field">
-        <span className="field__label">Sohbet arayın</span>
+        <span className="field__label">{t.forward.searchLabel}</span>
         <input
           className="input"
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Ad veya grup"
+          placeholder={t.forward.searchPlaceholder}
           autoFocus
         />
       </label>
 
       <div className="people">
-        {visible?.length === 0 && <p className="muted">Bu aramayla eşleşen sohbet yok.</p>}
+        {visible?.length === 0 && <p className="muted">{t.forward.noMatch}</p>}
         {visible?.map((conversation) => {
           const title = conversationTitle(conversation, myId);
           const checked = selected.has(conversation.id);
@@ -155,7 +155,7 @@ function ForwardForm({
       </div>
 
       <button className="btn btn--primary btn--block" disabled={selected.size === 0 || forward.isPending}>
-        {forward.isPending ? "İletiliyor…" : selected.size > 1 ? `${selected.size} sohbete ilet` : "İlet"}
+        {forward.isPending ? t.forward.sending : selected.size > 1 ? t.forward.sendMany(selected.size) : t.forward.send}
       </button>
     </form>
   );

@@ -3,8 +3,8 @@ import { getIO, userRoom } from "./io";
 import { isOnline } from "./presence";
 
 /**
- * Engel değişince iki tarafın çevrimiçi bilgisini düzeltir. Engellenen kişiye "engellendin" denmez;
- * yalnızca engelleyen çevrimdışı görünür.
+ * Fixes both sides' presence after a block change. The blocked user is never told they were blocked;
+ * the blocker simply appears offline.
  */
 export async function applyBlockPresence(blockerId: string, blockedId: string, blocked: boolean) {
   const io = getIO();
@@ -15,7 +15,7 @@ export async function applyBlockPresence(blockerId: string, blockedId: string, b
     io.to(userRoom(blockerId)).emit("presence:update", { userId: blockedId, online: false });
     return;
   }
-  // Engel kalktı: kişiler hâlâ bir sohbeti paylaşıyorsa güncel durumu görsünler.
+  // Block lifted: if they still share a conversation, show each other's current status.
   if (!(await getContactIds(blockerId)).includes(blockedId)) return;
   io.to(userRoom(blockedId)).emit("presence:update", { userId: blockerId, online: isOnline(blockerId) });
   io.to(userRoom(blockerId)).emit("presence:update", { userId: blockedId, online: isOnline(blockedId) });

@@ -1,10 +1,11 @@
 import { api } from "./api-client";
+import { t } from "./i18n";
 
 /**
- * Tarayıcı bildirimleri. İki katman vardır:
- * - Sekme açıkken: gelen mesaj bu cihazda çözülür ve (istenirse) önizlemesiyle gösterilir.
- * - Hiç açık sekme yokken: sunucu Web Push gönderir. Sunucu içeriği bilmediği için yalnızca
- *   "Ahmet: Yeni mesaj" yazar. Push, sunucuda VAPID anahtarları tanımlıysa çalışır.
+ * Browser notifications, in two layers:
+ * - With a tab open: the incoming message is decrypted on this device and shown (optionally with a preview).
+ * - With no tab open: the server sends a Web Push. It cannot read the content, so it only says
+ *   "<sender>: new message". Push works when VAPID keys are configured on the server.
  */
 
 export type NotificationSettings = { enabled: boolean; preview: boolean };
@@ -30,11 +31,11 @@ export function saveSettings(settings: NotificationSettings) {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   } catch {
-    // Gizli pencerede depolama kapalı olabilir; ayar yalnızca bu oturumda geçerli kalır.
+    // Storage may be disabled in a private window; the setting then lasts for this session only.
   }
 }
 
-/** Sekme görünür değilse veya başka bir sohbet açıksa bildirim gösterir. */
+/** Shows a notification unless the tab is visible with this conversation open. */
 export function notifyMessage(input: { conversationId: string; title: string; text: string }) {
   if (!notificationsSupported() || Notification.permission !== "granted") return;
   const settings = loadSettings();
@@ -43,7 +44,7 @@ export function notifyMessage(input: { conversationId: string; title: string; te
   if (viewing) return;
 
   const notification = new Notification(input.title, {
-    body: settings.preview ? input.text : "Yeni mesaj",
+    body: settings.preview ? input.text : t.push.newMessage,
     tag: input.conversationId,
     icon: "/icon.svg",
   });
@@ -66,12 +67,12 @@ async function registration() {
   return navigator.serviceWorker.register("/sw.js", { scope: "/" });
 }
 
-/** İzin ister, açık sekme yokken de bildirim gelsin diye (destekleniyorsa) push aboneliği oluşturur. */
+/** Asks for permission and, where supported, creates a push subscription so notifications arrive with no tab open. */
 export async function enableNotifications(): Promise<{ ok: boolean; push: boolean; error?: string }> {
-  if (!notificationsSupported()) return { ok: false, push: false, error: "Bu tarayıcı bildirimleri desteklemiyor." };
+  if (!notificationsSupported()) return { ok: false, push: false, error: t.notifications.unsupported };
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
-    return { ok: false, push: false, error: "Bildirim izni verilmedi. Tarayıcı ayarlarından açabilirsiniz." };
+    return { ok: false, push: false, error: t.notifications.permissionDenied };
   }
   saveSettings({ ...loadSettings(), enabled: true });
 
@@ -87,18 +88,18 @@ export async function enableNotifications(): Promise<{ ok: boolean; push: boolea
     await api.pushSubscribe(subscription.toJSON());
     return { ok: true, push: true };
   } catch {
-    // Push olmadan da sekme içi bildirimler çalışır.
+    // In-tab notifications still work without push.
     return { ok: true, push: false };
   }
 }
 
-/** Bildirimleri kapatır; push aboneliği hem tarayıcıdan hem sunucudan silinir. */
+/** Turns notifications off; the push subscription is removed from both the browser and the server. */
 export async function disableNotifications() {
   saveSettings({ ...loadSettings(), enabled: false });
   await dropPushSubscription();
 }
 
-/** Çıkışta çağrılır: bu cihaz artık bu hesabın bildirimlerini almasın. */
+/** Called on sign-out: this device must stop receiving this account's notifications. */
 export async function dropPushSubscription() {
   if (!pushSupported()) return;
   try {
@@ -108,7 +109,7 @@ export async function dropPushSubscription() {
     await api.pushUnsubscribe(subscription.endpoint).catch(() => undefined);
     await subscription.unsubscribe();
   } catch {
-    // Oturum zaten kapandıysa sunucudaki kayıt oturumla birlikte silinmiştir.
+    // If the session is already gone, its server-side subscription was deleted with it.
   }
 }
 

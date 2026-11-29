@@ -1,11 +1,13 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { applyMessageDeleted, applyMessageHidden } from "@/lib/chat-cache";
 import { getSocket } from "@/lib/socket-client";
 import type { ChatMessage, DeleteScope } from "@/lib/types";
 import { DELETE_FOR_EVERYONE_WINDOW_MS } from "@/lib/validation";
 import { ModalDialog } from "./modal-dialog";
+import { t } from "@/lib/i18n";
 
 const ACK_TIMEOUT_MS = 10_000;
 
@@ -34,7 +36,7 @@ function DeleteForm({ message, myId, onClose }: { message: ChatMessage; myId: st
       const result = await getSocket()
         .timeout(ACK_TIMEOUT_MS)
         .emitWithAck("message:delete", { messageId: message.id, scope })
-        .catch(() => ({ ok: false as const, error: "Bağlantı kurulamadı. Tekrar deneyin." }));
+        .catch(() => ({ ok: false as const, error: t.connection.failed }));
       if (!result.ok) throw new Error(result.error);
       return scope;
     },
@@ -45,21 +47,22 @@ function DeleteForm({ message, myId, onClose }: { message: ChatMessage; myId: st
     },
   });
 
-  // Sunucu da aynı süreyi denetler; bu yalnızca seçeneğin gösterilip gösterilmeyeceğini belirler.
+  // The server enforces the same window; this only decides whether the option is shown.
+  const [openedAt] = useState(() => Date.now());
   const canDeleteForEveryone =
     message.senderId === myId &&
     message.security !== "deleted" &&
-    Date.now() - new Date(message.createdAt).getTime() < DELETE_FOR_EVERYONE_WINDOW_MS;
+    openedAt - new Date(message.createdAt).getTime() < DELETE_FOR_EVERYONE_WINDOW_MS;
 
   return (
     <div className="dialog__form">
       <h2 className="dialog__title" id="delete-message-title">
-        Mesaj silinsin mi?
+        {t.deleteMessage.title}
       </h2>
       <p className="muted small">
         {canDeleteForEveryone
-          ? "Herkesten silerseniz içerik sunucudan da kalkar, sohbette yalnızca silindiği görünür. Karşı taraf daha önce kaydettiyse o kopyalar silinmez."
-          : "Mesaj yalnızca sizin görünümünüzden kalkar. Diğer üyeler görmeye devam eder."}
+          ? t.deleteMessage.everyoneBody
+          : t.deleteMessage.meBody}
       </p>
       {remove.error && (
         <p className="form-error" role="alert">
@@ -74,7 +77,7 @@ function DeleteForm({ message, myId, onClose }: { message: ChatMessage; myId: st
             disabled={remove.isPending}
             onClick={() => remove.mutate("everyone")}
           >
-            Herkesten sil
+            {t.deleteMessage.forEveryone}
           </button>
         )}
         <button
@@ -83,10 +86,10 @@ function DeleteForm({ message, myId, onClose }: { message: ChatMessage; myId: st
           disabled={remove.isPending}
           onClick={() => remove.mutate("me")}
         >
-          Benden sil
+          {t.deleteMessage.forMe}
         </button>
         <button type="button" className="btn btn--block" disabled={remove.isPending} onClick={onClose}>
-          Vazgeç
+          {t.common.cancel}
         </button>
       </div>
     </div>

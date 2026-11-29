@@ -27,29 +27,29 @@ describe("recipientsCurrent", () => {
     { userId: B, keyId: "kb" },
   ];
 
-  test("tüm üyelere güncel anahtarla şifrelenmiş zarfı kabul eder", () => {
+  test("accepts an envelope encrypted for every member with current keys", () => {
     assert.equal(recipientsCurrent(envelope("ka", [[A, "ka"], [B, "kb"]]), members, A), true);
   });
 
-  test("eksik, fazla veya tekrarlanan alıcıyı reddeder", () => {
+  test("rejects missing, extra or duplicated recipients", () => {
     assert.equal(recipientsCurrent(envelope("ka", [[A, "ka"]]), members, A), false);
     assert.equal(recipientsCurrent(envelope("ka", [[A, "ka"], [B, "kb"], [C, "kc"]]), members, A), false);
     assert.equal(recipientsCurrent(envelope("ka", [[A, "ka"], [A, "ka"]]), members, A), false);
   });
 
-  test("eski anahtarı ve anahtarı olmayan üyeyi reddeder", () => {
-    assert.equal(recipientsCurrent(envelope("ka", [[A, "ka"], [B, "eski"]]), members, A), false);
-    assert.equal(recipientsCurrent(envelope("eski", [[A, "ka"], [B, "kb"]]), members, A), false);
+  test("rejects a stale key and a member without a key", () => {
+    assert.equal(recipientsCurrent(envelope("ka", [[A, "ka"], [B, "stale"]]), members, A), false);
+    assert.equal(recipientsCurrent(envelope("stale", [[A, "ka"], [B, "kb"]]), members, A), false);
     const keyless = [members[0], { userId: B, keyId: null }];
     assert.equal(recipientsCurrent(envelope("ka", [[A, "ka"], [B, "kb"]]), keyless, A), false);
   });
 
-  test("gönderen alıcılar arasında değilse reddeder", () => {
+  test("rejects when the sender is not among the recipients", () => {
     assert.equal(recipientsCurrent(envelope("ka", [[B, "kb"]]), [{ userId: B, keyId: "kb" }], A), false);
   });
 });
 
-describe("istemci IP'si", () => {
+describe("client IP", () => {
   const request = (forwarded?: string) =>
     ({ headers: forwarded ? { "x-forwarded-for": forwarded } : {}, socket: { remoteAddress: "10.0.0.1" } }) as unknown as IncomingMessage;
   const original = process.env.TRUST_PROXY;
@@ -57,17 +57,17 @@ describe("istemci IP'si", () => {
     process.env.TRUST_PROXY = original;
   });
 
-  test("vekil yoksa X-Forwarded-For yok sayılır", () => {
+  test("ignores X-Forwarded-For without a proxy", () => {
     process.env.TRUST_PROXY = "false";
     assert.equal(resolveClientIp(request("1.2.3.4")), "10.0.0.1");
   });
 
-  test("vekil varsa istemcinin yazamayacağı en sağdaki değer kullanılır", () => {
+  test("behind a proxy uses the rightmost value, which the client cannot write", () => {
     process.env.TRUST_PROXY = "true";
     assert.equal(resolveClientIp(request("6.6.6.6, 1.2.3.4")), "1.2.3.4");
   });
 
-  test("istemcinin gönderdiği x-client-ip başlığı ezilir", () => {
+  test("overwrites an x-client-ip header sent by the client", () => {
     process.env.TRUST_PROXY = "false";
     const req = request();
     req.headers["x-client-ip"] = "9.9.9.9";
@@ -76,8 +76,8 @@ describe("istemci IP'si", () => {
   });
 });
 
-describe("hız sınırı", () => {
-  test("sınır aşılınca true döner, pencere dolunca sıfırlanır", async () => {
+describe("rate limit", () => {
+  test("returns true over the limit and resets after the window", async () => {
     const key = `test:${Math.random()}`;
     assert.equal(hitLimit(key, 2, 50), false);
     assert.equal(hitLimit(key, 2, 50), false);
@@ -88,13 +88,13 @@ describe("hız sınırı", () => {
   });
 });
 
-describe("doğrulama şemaları", () => {
-  test("geçersiz base64 ve boş alıcı listesi reddedilir", () => {
+describe("validation schemas", () => {
+  test("rejects invalid base64 and an empty recipient list", () => {
     assert.equal(envelopeSchema.safeParse({ ...envelope("ka", [[A, "ka"]]), ciphertext: "<script>" }).success, false);
     assert.equal(envelopeSchema.safeParse(envelope("ka", [])).success, false);
   });
 
-  test("ek sayısı sınırı uygulanır", () => {
+  test("enforces the attachment count limit", () => {
     const attachmentIds = Array.from({ length: 11 }, () => crypto.randomUUID());
     const parsed = sendMessageSchema.safeParse({
       conversationId: A,

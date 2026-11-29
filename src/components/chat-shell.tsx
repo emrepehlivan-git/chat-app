@@ -13,20 +13,21 @@ import { NewChatDialog } from "./new-chat-dialog";
 import { ProfileDialog } from "./profile-dialog";
 import { SettingsDialog } from "./settings-dialog";
 import { Sidebar } from "./sidebar";
+import { t } from "@/lib/i18n";
 
 const MeContext = createContext<PublicUser | null>(null);
 
 export function useMe() {
   const me = useContext(MeContext);
-  if (!me) throw new Error("useMe yalnızca ChatShell içinde kullanılabilir.");
+  if (!me) throw new Error("useMe can only be used inside ChatShell.");
   return me;
 }
 
 export function ChatShell({ me: initialMe, children }: { me: PublicUser; children: React.ReactNode }) {
-  // Sunucudan gelen değerle başlar; profil güncellenince önbellekten (socket veya kayıt yanıtı) değişir.
+  // Starts from the server value; changes from the cache (socket or save response) when the profile is updated.
   const { data: me = initialMe } = useQuery<PublicUser>({
     queryKey: queryKeys.me,
-    queryFn: skipToken, // Sunucudan yeniden istenmez.
+    queryFn: skipToken, // Never refetched from the server.
     initialData: initialMe,
   });
 
@@ -39,14 +40,14 @@ export function ChatShell({ me: initialMe, children }: { me: PublicUser; childre
   );
 }
 
-/** Şifreleme anahtarı açıldıktan sonra yüklenir; socket ve sorgular çözülemeyen veri görmez. */
+/** Loads after the encryption key is unlocked, so sockets and queries never see undecryptable data. */
 function ChatApp({ myId, children }: { myId: string; children: React.ReactNode }) {
   useChatSocket(myId);
   useUnreadTitle();
   const params = useParams<{ id?: string }>();
   const router = useRouter();
 
-  // Bildirime tıklanınca ilgili sohbet açılsın.
+  // Clicking a notification opens its conversation.
   useEffect(() => {
     const open = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
@@ -69,9 +70,9 @@ function ChatApp({ myId, children }: { myId: string; children: React.ReactNode }
   );
 }
 
-const BASE_TITLE = "Sohbet";
+const BASE_TITLE = t.app.name;
 
-/** Sekme başlığında okunmamış mesaj sayısı: "(3) Sohbet". */
+/** Unread count in the tab title: "(3) <app name>". */
 function useUnreadTitle() {
   const { data } = useQuery({ queryKey: queryKeys.conversations, queryFn: fetchConversations });
   const unread = data?.reduce((sum, c) => sum + c.unreadCount, 0) ?? 0;

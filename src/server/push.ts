@@ -16,7 +16,7 @@ export const vapidPublicKey = publicKey ?? null;
 
 if (pushEnabled) webpush.setVapidDetails(subject, publicKey!, privateKey!);
 
-/** Bildirimde mesaj içeriği yoktur; sunucu içeriği bilmez. Yalnızca sunucunun zaten bildiği adlar yazar. */
+/** Notifications carry no message content (the server cannot read it), only names the server already knows. */
 export type PushPayload = { title: string; body: string; conversationId: string };
 
 export async function saveSubscription(
@@ -42,7 +42,7 @@ export async function removeSubscription(userId: string, endpoint: string) {
   if (own.length > 0) await db.delete(pushSubscriptions).where(inArray(pushSubscriptions.id, own));
 }
 
-/** Açık bağlantısı olmayan kullanıcılara gönderir; açık sekmesi olan tarayıcı bildirimini kendisi gösterir. */
+/** Sends to users with no open connection; a browser with an open tab shows the notification itself. */
 export async function notifyOffline(userIds: string[], payload: PushPayload) {
   if (!pushEnabled) return;
   const targets = userIds.filter((id) => !isOnline(id));
@@ -62,9 +62,9 @@ export async function notifyOffline(userIds: string[], payload: PushPayload) {
         );
       } catch (error) {
         const status = (error as { statusCode?: number }).statusCode;
-        // Tarayıcı aboneliği iptal etti; bir daha denenmesin.
+        // The browser revoked the subscription; stop trying.
         if (status === 404 || status === 410) expired.push(sub.id);
-        else log.warn("Bildirim gönderilemedi", { status, userId: sub.userId });
+        else log.warn("Push notification failed", { status, userId: sub.userId });
       }
     }),
   );

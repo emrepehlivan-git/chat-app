@@ -1,16 +1,18 @@
 import type { KeyBackup, KeyBundle, MessageEnvelope } from "@/lib/types";
 
 /**
- * Uçtan uca şifreleme ilkelleri. Yalnızca WebCrypto kullanır; tarayıcıda da Node'da da çalışır.
+ * End-to-end encryption primitives. Uses WebCrypto only, so it runs both in the browser and in Node.
  *
- * Her kullanıcının bir kimliği vardır: şifreleme için ECDH P-256, imza için ECDSA P-256.
- * Her mesaj rastgele bir içerik anahtarıyla AES-256-GCM ile şifrelenir. İçerik anahtarı, tek kullanımlık
- * bir ECDH anahtarı ve HKDF ile her alıcının (gönderen dahil) kimlik anahtarına sarılır, zarf gönderenin
- * anahtarıyla imzalanır. Sohbet, gönderen ve clientId şifrelemeye bağlıdır; sunucu bir mesajı başka bir
- * sohbete taşıyamaz veya başkasının ağzından yazamaz.
+ * Every user has an identity: ECDH P-256 for encryption and ECDSA P-256 for signing.
+ * Each message is encrypted with a random content key using AES-256-GCM. The content key is wrapped for
+ * every recipient's identity key (the sender included) with an ephemeral ECDH key and HKDF, and the
+ * envelope is signed with the sender's key. Conversation, sender and clientId are bound into the
+ * encryption, so the server cannot move a message to another conversation or forge its author.
  */
 
 const VERSION = 2;
+// Domain-separation labels baked into every key and envelope. Never change them: existing keys and
+// messages would no longer derive or verify.
 const WRAP_INFO = "sohbet-e2e/v1/wrap";
 const BACKUP_INFO = "sohbet-e2e/v1/backup";
 const KEY_ID_LABEL = "sohbet-e2e/v1/key-id";
@@ -19,7 +21,7 @@ const ECDH = { name: "ECDH", namedCurve: "P-256" } as const;
 const ECDSA = { name: "ECDSA", namedCurve: "P-256" } as const;
 const ECDSA_SIGN = { name: "ECDSA", hash: "SHA-256" } as const;
 const BACKUP_VERSION = 2;
-const PBKDF2_ITERATIONS = 600_000; // OWASP'ın PBKDF2-SHA256 önerisi.
+const PBKDF2_ITERATIONS = 600_000; // OWASP's recommendation for PBKDF2-SHA256.
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -44,7 +46,7 @@ export function fromBase64(text: string): Bytes {
   return bytes;
 }
 
-/** crypto.subtle yalnızca güvenli bağlamda (HTTPS veya localhost) vardır. */
+/** crypto.subtle only exists in secure contexts (HTTPS or localhost). */
 export const isE2ESupported = () =>
   typeof crypto !== "undefined" && Boolean(crypto.subtle) && typeof indexedDB !== "undefined";
 
@@ -53,14 +55,14 @@ export type Identity = {
   keyId: string;
   encryptionKey: string;
   signingKey: string;
-  // Çıkarılamaz anahtarlar: XSS bile olsa dışarı kopyalanamaz.
+  // Non-extractable keys: even an XSS cannot copy them out.
   encryptionPrivate: CryptoKey;
   signingPrivate: CryptoKey;
 };
 
 type PublicBundle = Pick<KeyBundle, "userId" | "keyId" | "encryptionKey" | "signingKey">;
 
-/** Anahtar kimliği, kullanıcıya ve açık anahtarlara bağlı bir özettir; sunucu bunu bozmadan anahtarı değiştiremez. */
+/** The key id is a digest bound to the user and the public keys; the server cannot swap keys without breaking it. */
 export async function computeKeyId(userId: string, encryptionKey: string, signingKey: string) {
   const data = utf8(JSON.stringify([KEY_ID_LABEL, userId, encryptionKey, signingKey]));
   return toBase64(await crypto.subtle.digest("SHA-256", data));
@@ -71,7 +73,7 @@ const importEncryptionPublic = (key: string) =>
 const importSigningPublic = (key: string) =>
   crypto.subtle.importKey("raw", fromBase64(key), ECDSA, false, ["verify"]);
 
-/** Anahtar kimliğinin tuttuğunu ve açık anahtarların geçerli eğri noktaları olduğunu denetler. */
+/** Checks that the key id matches and that the public keys are valid curve points. */
 export async function isValidBundle(bundle: PublicBundle) {
   try {
     await importEncryptionPublic(bundle.encryptionKey);
@@ -136,7 +138,7 @@ async function sealBackup(jwk: PrivateJwk, userId: string, keyId: string, passwo
   };
 }
 
-/** Şifre yanlışsa null döner. */
+/** Returns null if the password is wrong. */
 async function openBackup(bundle: PublicBundle, backup: KeyBackup, password: string): Promise<PrivateJwk | null> {
   if (backup.v !== BACKUP_VERSION || !backup.iterations) return null;
   try {
@@ -156,7 +158,7 @@ async function openBackup(bundle: PublicBundle, backup: KeyBackup, password: str
   }
 }
 
-/** Yeni kimlik üretir. Özel anahtarlar yalnızca yedeği şifrelemek için bir an bellekte açık durur. */
+/** Creates a new identity. Private keys are in memory unwrapped only briefly, to encrypt the backup. */
 export async function createIdentity(userId: string, password: string) {
   const encryption = await crypto.subtle.generateKey(ECDH, true, ["deriveBits"]);
   const signing = await crypto.subtle.generateKey(ECDSA, true, ["sign", "verify"]);
@@ -178,7 +180,7 @@ export async function createIdentity(userId: string, password: string) {
   return { identity, backup: await sealBackup(jwk, userId, keyId, password) };
 }
 
-/** Hesap şifresiyle yedeği açar. Şifre yanlışsa veya yedek açık anahtarlarla uyuşmuyorsa null döner. */
+/** Opens the backup with the account password. Returns null if the password is wrong or the backup does not match the public keys. */
 export async function restoreIdentity(
   bundle: PublicBundle,
   backup: KeyBackup,
@@ -188,7 +190,7 @@ export async function restoreIdentity(
   const jwk = await openBackup(bundle, backup, password);
   if (!jwk) return null;
   try {
-    // Sunucu başkasının yedeğini vermiş olmasın: özel anahtarın açık yarısı yayımlananla aynı olmalı.
+    // The server must not hand us someone else's backup: the private key's public half must match the published one.
     const publicOf = async (key: JsonWebKey, algorithm: typeof ECDH | typeof ECDSA, usages: KeyUsage[]) => {
       const { d: _private, key_ops: _ops, ...publicJwk } = key;
       const imported = await crypto.subtle.importKey("jwk", publicJwk, algorithm, true, usages);
@@ -212,7 +214,7 @@ export async function restoreIdentity(
   }
 }
 
-/** Şifre değişince yedek yeni şifreyle yeniden şifrelenir. Mevcut şifre yanlışsa null döner. */
+/** Re-encrypts the backup with the new password on a password change. Returns null if the current password is wrong. */
 export async function resealBackup(
   bundle: PublicBundle,
   backup: KeyBackup,
@@ -230,7 +232,7 @@ const contentAad = (version: MessageEnvelope["v"], context: MessageContext, send
 
 const wrapInfo = (userId: string, keyId: string) => JSON.stringify([WRAP_INFO, userId, keyId]);
 
-/** Alanların sırası ve kapsamı sabittir; alıcı listesi de imzaya dahildir. */
+/** Field order and scope are fixed; the recipient list is part of the signature too. */
 function signedBytes(context: MessageContext, envelope: Omit<MessageEnvelope, "signature">) {
   return utf8(
     JSON.stringify([
@@ -310,14 +312,14 @@ export async function encryptMessage(
   return { ...unsigned, signature: toBase64(signature) };
 }
 
-/** İmzayı doğrulamadan hiçbir şey çözmez. Başarısız olursa hata fırlatır. */
+/** Decrypts nothing before verifying the signature. Throws on failure. */
 export async function decryptMessage(
   envelope: MessageEnvelope,
   context: MessageContext,
   me: Identity,
   senderSigningKey: string,
 ): Promise<string> {
-  if (envelope.v !== 1 && envelope.v !== 2) throw new Error("Desteklenmeyen zarf sürümü.");
+  if (envelope.v !== 1 && envelope.v !== 2) throw new Error("Unsupported envelope version.");
   const { signature, ...unsigned } = envelope;
   const valid = await crypto.subtle.verify(
     ECDSA_SIGN,
@@ -325,10 +327,10 @@ export async function decryptMessage(
     fromBase64(signature),
     signedBytes(context, unsigned),
   );
-  if (!valid) throw new Error("İmza geçersiz.");
+  if (!valid) throw new Error("Invalid signature.");
 
   const entry = envelope.recipients.find((r) => r.userId === me.userId && r.keyId === me.keyId);
-  if (!entry) throw new Error("Mesaj bu anahtar için şifrelenmemiş.");
+  if (!entry) throw new Error("Message is not encrypted for this key.");
 
   const aad = contentAad(envelope.v, context, envelope.senderKeyId);
   const ephemeralRaw = fromBase64(envelope.ephemeralKey);
@@ -353,8 +355,8 @@ export async function decryptMessage(
 }
 
 /**
- * Dosyayı kendine özel rastgele anahtarla şifreler. Anahtar imzalı mesajın içinde taşındığı için
- * sunucu dosyayı değiştiremez veya başka bir dosyayla takas edemez: GCM etiketi tutmaz.
+ * Encrypts a file with its own random key. Because the key travels inside the signed message, the
+ * server cannot alter the file or swap it for another one: the GCM tag would not match.
  */
 export async function encryptAttachment(plaintext: ArrayBuffer) {
   const keyBytes = randomBytes(32);
@@ -370,8 +372,8 @@ export async function decryptAttachment(ciphertext: ArrayBuffer, key: string, iv
 }
 
 /**
- * İki kişinin de aynı gördüğü 60 haneli numara. Farklı bir kanaldan karşılaştırılınca aradaki
- * sunucunun anahtar değiştirmediği kanıtlanır.
+ * A 60-digit number both people see identically. Comparing it over another channel proves the
+ * server in between did not swap keys.
  */
 export async function safetyNumber(
   a: { userId: string; keyId: string },

@@ -16,13 +16,13 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-// users, sessions, accounts ve verifications tablolarını Better Auth yönetir (src/lib/better-auth.ts).
+// Better Auth manages the users, sessions, accounts and verifications tables (src/lib/better-auth.ts).
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   username: text("username").notNull().unique(),
   displayUsername: text("display_username"),
   displayName: text("display_name").notNull(),
-  // Better Auth e-postayı zorunlu tutar; uygulama kullanmaz, kullanıcı adından üretilir.
+  // Better Auth requires an email; the app never uses it and derives it from the username.
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
@@ -89,7 +89,7 @@ export const conversations = pgTable("conversations", {
   id: uuid("id").primaryKey().defaultRandom(),
   type: conversationType("type").notNull(),
   name: text("name"),
-  // Sıralı iki kullanıcı kimliği; aynı iki kişi arasında ikinci bir sohbet açılmasını engeller.
+  // The two user ids, sorted; prevents a second conversation between the same two people.
   directKey: text("direct_key").unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastMessageAt: timestamp("last_message_at", { withTimezone: true }).notNull().defaultNow(),
@@ -105,11 +105,11 @@ export const conversationMembers = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     lastReadMessageId: bigint("last_read_message_id", { mode: "number" }).notNull().default(0),
-    // "Sohbeti temizle/sil": bu kimliğe kadarki mesajlar yalnızca bu üyeden gizlenir.
+    // "Clear/delete chat": messages up to this id are hidden from this member only.
     clearedMessageId: bigint("cleared_message_id", { mode: "number" }).notNull().default(0),
-    // "Sohbeti sil": sohbet bu üyenin listesinden kalkar; yeni mesaj gelince geri döner.
+    // "Delete chat": the conversation leaves this member's list; it returns when a new message arrives.
     hiddenAt: timestamp("hidden_at", { withTimezone: true }),
-    // Yalnızca gruplarda anlamlıdır: yönetici üye ekler, çıkarır, grubu yeniden adlandırır.
+    // Only meaningful in groups: admins add and remove members and rename the group.
     role: memberRole("role").notNull().default("member"),
     joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -129,21 +129,21 @@ export const messages = pgTable(
     senderId: uuid("sender_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    // İstemcinin ürettiği kimlik; yeniden denenen gönderimlerin çift kayıt oluşturmasını önler.
+    // Client-generated id; keeps retried sends from creating duplicates.
     clientId: uuid("client_id").notNull(),
-    // Şifreleme gelmeden önceki mesajlar düz metindir (body); yeni mesajlarda yalnızca envelope dolar.
+    // Messages from before encryption are plain text (body); newer ones only fill envelope.
     body: text("body"),
     envelope: jsonb("envelope").$type<MessageEnvelope>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    // Herkesten silinen mesajın içeriği kalıcı olarak temizlenir; satır "silindi" göstergesi için kalır.
+    // A message deleted for everyone has its content wiped for good; the row stays for the "deleted" marker.
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
-    // Son düzenleme zamanı. "Düzenlendi" etiketi imzalı içerikten gelir; bu sütun yalnızca sıralama ve süre içindir.
+    // Last edit time. The "edited" label comes from the signed content; this column is only for ordering and the time window.
     editedAt: timestamp("edited_at", { withTimezone: true }),
   },
   (t) => [
     index("messages_conversation_idx").on(t.conversationId, t.id.desc()),
     uniqueIndex("messages_sender_client_idx").on(t.senderId, t.clientId),
-    // Hesap silinirken gönderilen mesajlar bu indeksle bulunur.
+    // Used to find a user's sent messages when their account is deleted.
     index("messages_sender_idx").on(t.senderId),
     check(
       "messages_content",
@@ -152,7 +152,7 @@ export const messages = pgTable(
   ],
 );
 
-// "Benden sil": mesaj yalnızca bu kullanıcının görünümünden kalkar.
+// "Delete for me": the message leaves this user's view only.
 export const hiddenMessages = pgTable(
   "hidden_messages",
   {
@@ -167,7 +167,7 @@ export const hiddenMessages = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("hidden_messages_message_idx").on(t.messageId)],
 );
 
-// Şifreli dosya diskte durur; adı, türü ve anahtarı yalnızca şifreli mesajın içindedir.
+// The encrypted file sits on disk; its name, type and key exist only inside the encrypted message.
 export const attachments = pgTable(
   "attachments",
   {
@@ -178,20 +178,20 @@ export const attachments = pgTable(
     uploaderId: uuid("uploader_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    // Mesaj gönderilene kadar boştur; boş kalanlar süre dolunca temizlenir.
+    // Empty until the message is sent; rows left empty are purged after a while.
     messageId: bigint("message_id", { mode: "number" }).references(() => messages.id, { onDelete: "cascade" }),
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("attachments_message_idx").on(t.messageId),
-    // Sohbet veya grup silinirken ekler bu indeksle bulunur.
+    // Used to find attachments when a conversation or group is deleted.
     index("attachments_conversation_idx").on(t.conversationId),
     index("attachments_unlinked_idx").on(t.uploaderId, t.createdAt).where(sql`${t.messageId} is null`),
   ],
 );
 
-// Yalnızca açık anahtarlar ve hesap şifresinden türetilen anahtarla şifrelenmiş yedek.
+// Only public keys, plus a backup encrypted with a key derived from the account password.
 export const userKeys = pgTable(
   "user_keys",
   {
@@ -203,7 +203,7 @@ export const userKeys = pgTable(
     signingKey: text("signing_key").notNull(),
     backup: jsonb("backup").$type<KeyBackup>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    // Sıfırlanan anahtar silinmez: eski mesajların imzası hâlâ onunla doğrulanır.
+    // A reset key is not deleted: older messages' signatures are still verified with it.
     retiredAt: timestamp("retired_at", { withTimezone: true }),
   },
   (t) => [
@@ -212,7 +212,7 @@ export const userKeys = pgTable(
   ],
 );
 
-// Tepkiler sabit bir emoji kümesindendir ve şifrelenmez: sunucu kimin hangi mesaja hangi tepkiyi verdiğini görür.
+// Reactions come from a fixed emoji set and are not encrypted: the server sees who reacted how to which message.
 export const messageReactions = pgTable(
   "message_reactions",
   {
@@ -225,11 +225,11 @@ export const messageReactions = pgTable(
     emoji: text("emoji").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  // Kişi başına tek tepki; yenisi eskisinin yerine geçer.
+  // One reaction per person; a new one replaces the old.
   (t) => [primaryKey({ columns: [t.messageId, t.userId] }), index("message_reactions_user_idx").on(t.userId)],
 );
 
-// Engelleme tek yönlüdür ama etkisi iki yönlüdür: taraflar birbirine yazamaz ve birbirini gruba ekleyemez.
+// A block is one-directional but works both ways: neither side can message the other or add them to a group.
 export const userBlocks = pgTable(
   "user_blocks",
   {
@@ -250,8 +250,8 @@ export const userBlocks = pgTable(
 
 export const reportReason = pgEnum("report_reason", ["spam", "harassment", "inappropriate", "impersonation", "other"]);
 
-// Mesajlar şifreli olduğu için sunucu kanıtı kendisi göremez; şikâyet eden isterse son mesajları
-// kendi cihazında çözüp ekler (evidence). Raporlar yönetici tarafından veritabanından incelenir.
+// Messages are encrypted, so the server cannot see evidence itself; the reporter may decrypt recent messages
+// on their own device and attach them (evidence). Reports are reviewed by an admin from the database.
 export const userReports = pgTable(
   "user_reports",
   {
@@ -268,8 +268,8 @@ export const userReports = pgTable(
   (t) => [index("user_reports_reported_idx").on(t.reportedId, t.createdAt)],
 );
 
-// Web Push abonelikleri. Bildirimde mesaj içeriği yoktur; yalnızca kimden geldiği yazar.
-// Abonelik oturuma bağlıdır: çıkış yapılan veya uzaktan kapatılan cihaz bildirim almaz.
+// Web Push subscriptions. Notifications carry no message content, only who it is from.
+// A subscription is tied to a session: a signed-out or remotely revoked device gets no notifications.
 export const pushSubscriptions = pgTable(
   "push_subscriptions",
   {

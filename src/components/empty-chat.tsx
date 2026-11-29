@@ -2,6 +2,7 @@
 
 import { MessagesSquare } from "lucide-react";
 import { useChatStore } from "@/stores/chat-store";
+import { t } from "@/lib/i18n";
 
 export function EmptyChat() {
   const setNewChatOpen = useChatStore((s) => s.setNewChatOpen);
@@ -11,10 +12,10 @@ export function EmptyChat() {
         <span className="empty__mark">
           <MessagesSquare size={32} aria-hidden="true" />
         </span>
-        <h1 className="empty__title">Sohbet seçilmedi</h1>
-        <p className="muted">Listeden bir sohbet seçin veya yeni bir sohbet başlatın.</p>
+        <h1 className="empty__title">{t.emptyChat.title}</h1>
+        <p className="muted">{t.emptyChat.body}</p>
         <button className="btn btn--primary" onClick={() => setNewChatOpen(true)}>
-          Sohbet başlat
+          {t.emptyChat.start}
         </button>
       </div>
     </section>

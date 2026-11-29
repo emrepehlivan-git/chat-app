@@ -24,20 +24,20 @@ export const queryKeys = {
 };
 
 /**
- * Yoldaki bir istek, socket olayından önceki veriyi taşıyor olabilir ve dönünce önbelleğe
- * yazılanı ezer. Böyle bir istek varsa iptal edilip yenisi başlatılır.
+ * An in-flight request may carry data from before a socket event and overwrite what was written to
+ * the cache when it returns. If such a request exists, it is cancelled and started again.
  */
 async function refetchIfInFlight(client: QueryClient, queryKey: QueryKey) {
   if (client.getQueryState(queryKey)?.fetchStatus === "fetching") {
-    // İlk yüklemede invalidateQueries yoldaki isteğe katılır, onu iptal etmez; önce açıkça iptal edilmeli.
+    // On the first load invalidateQueries joins the in-flight request instead of cancelling it; cancel explicitly first.
     await client.cancelQueries({ queryKey });
     await client.invalidateQueries({ queryKey });
   }
 }
 
 /**
- * Mesajı önbelleğe ekler. pages[0] en yeni sayfadır; aynı kimlik ikinci kez eklenmez.
- * Dönen promise tamamlandığında mesaj önbellektedir.
+ * Adds a message to the cache. pages[0] is the newest page; the same id is never inserted twice.
+ * Once the returned promise settles the message is in the cache.
  */
 export function insertMessage(client: QueryClient, message: ChatMessage) {
   const queryKey = queryKeys.messages(message.conversationId);
@@ -54,7 +54,7 @@ export function insertMessage(client: QueryClient, message: ChatMessage) {
   return refetchIfInFlight(client, queryKey);
 }
 
-/** Sohbet listesini yeni mesaja göre günceller. Sohbet listede yoksa false döner. */
+/** Updates the conversation list for a new message. Returns false if the conversation is not in the list. */
 export function applyMessageToConversations(client: QueryClient, message: ChatMessage, myId: string) {
   let found = false;
   client.setQueryData<ConversationSummary[]>(queryKeys.conversations, (list) => {
@@ -62,14 +62,14 @@ export function applyMessageToConversations(client: QueryClient, message: ChatMe
     const target = list.find((c) => c.id === message.conversationId);
     if (!target) return list;
     found = true;
-    // Aynı mesaj hem onaydan hem yayından gelebilir.
+    // The same message can arrive both from the ack and from the broadcast.
     if (target.lastMessage && target.lastMessage.id >= message.id) return list;
     const updated: ConversationSummary = {
       ...target,
       lastMessage: message,
       lastMessageAt: message.createdAt,
       unreadCount: message.senderId === myId ? target.unreadCount : target.unreadCount + 1,
-      // Sunucu da gönderenin okuma imlecini bu mesaja taşır.
+      // The server also moves the sender's read cursor to this message.
       members: target.members.map((m) =>
         m.id === message.senderId
           ? { ...m, lastReadMessageId: Math.max(m.lastReadMessageId, message.id) }
@@ -105,7 +105,7 @@ const toTombstone = (message: ChatMessage): ChatMessage => ({
   security: "deleted",
 });
 
-/** Düzenlenen mesajın yeni sürümü eskisinin yerine geçer; liste önizlemesi de güncellenir. */
+/** The edited version replaces the old one; the list preview is updated too. */
 export function applyMessageEdited(client: QueryClient, message: ChatMessage) {
   updateMessagePages(client, message.conversationId, (messages) =>
     messages.map((m) => (m.id === message.id ? message : m)),
@@ -125,7 +125,7 @@ export function applyReaction(client: QueryClient, { conversationId, messageId, 
   );
 }
 
-/** Gruptan çıkarıldı veya ayrıldı: sohbet ve mesajları bu cihazdan da kalkar. */
+/** Removed from or left the group: the conversation and its messages leave this device too. */
 export function applyConversationRemoved(client: QueryClient, conversationId: string) {
   client.removeQueries({ queryKey: queryKeys.messages(conversationId) });
   client.removeQueries({ queryKey: queryKeys.memberKeys(conversationId) });
@@ -135,7 +135,7 @@ export function applyConversationRemoved(client: QueryClient, conversationId: st
   void refetchIfInFlight(client, queryKeys.conversations);
 }
 
-/** Herkesten silinen mesajın içeriği bellekten de kalkar, satırı "silindi" olarak kalır. */
+/** A message deleted for everyone loses its content in memory as well; the row stays as "deleted". */
 export function applyMessageDeleted(client: QueryClient, { conversationId, messageId }: MessageRef) {
   updateMessagePages(client, conversationId, (messages) =>
     messages.map((m) => (m.id === messageId ? toTombstone(m) : m)),
@@ -150,7 +150,7 @@ export function applyMessageDeleted(client: QueryClient, { conversationId, messa
   void refetchIfInFlight(client, queryKeys.conversations);
 }
 
-/** "Benden sil". Son mesaj kaldırıldıysa önizleme için bir öncekini sunucu bilir. */
+/** "Delete for me". If it was the last message, the server knows the previous one for the preview. */
 export function applyMessageHidden(client: QueryClient, { conversationId, messageId }: MessageRef) {
   updateMessagePages(client, conversationId, (messages) => messages.filter((m) => m.id !== messageId));
   const wasLast = client
@@ -159,7 +159,7 @@ export function applyMessageHidden(client: QueryClient, { conversationId, messag
   if (wasLast) void client.invalidateQueries({ queryKey: queryKeys.conversations });
 }
 
-/** "Sohbeti temizle" mesajları yalnızca bu kullanıcıdan kaldırır; "Sohbeti sil" sohbeti listeden de kaldırır. */
+/** "Clear chat" removes messages for this user only; "delete chat" also removes it from the list. */
 export function applyConversationCleared(client: QueryClient, { conversationId, hidden }: ConversationClear) {
   const queryKey = queryKeys.messages(conversationId);
   if (hidden) {
@@ -174,13 +174,13 @@ export function applyConversationCleared(client: QueryClient, { conversationId, 
     client.setQueryData<ConversationSummary[]>(queryKeys.conversations, (list) =>
       list?.map((c) => (c.id === conversationId ? { ...c, lastMessage: null, unreadCount: 0 } : c)),
     );
-    // Temizleme sırasında gelen bir mesaj kaybolmasın.
+    // A message arriving during the clear must not be lost.
     void client.invalidateQueries({ queryKey });
   }
   void refetchIfInFlight(client, queryKeys.conversations);
 }
 
-/** Bir kullanıcının adı değişince görünen her yeri günceller. */
+/** Updates every place a user's name appears when it changes. */
 export function applyUserUpdate(client: QueryClient, user: PublicUser) {
   client.setQueryData<PublicUser>(queryKeys.me, (me) => (me?.id === user.id ? user : me));
   client.setQueryData<ConversationSummary[]>(queryKeys.conversations, (list) =>
@@ -205,7 +205,7 @@ export function applyRead(
       const isMe = payload.userId === myId;
       return {
         ...c,
-        // Okunan noktadan sonra mesaj geldiyse sayaç sıfırlanmasın.
+        // Do not reset the counter if a message arrived after the read point.
         unreadCount:
           isMe && (c.lastMessage?.id ?? 0) <= payload.messageId ? 0 : c.unreadCount,
         members: c.members.map((m) =>

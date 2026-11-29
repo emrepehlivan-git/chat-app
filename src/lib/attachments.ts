@@ -2,8 +2,9 @@ import { api } from "./api-client";
 import { decryptAttachment, encryptAttachment } from "./e2e/crypto";
 import type { Attachment } from "./types";
 import { ATTACHMENT_NAME_MAX } from "./validation";
+import { t } from "@/lib/i18n";
 
-/** Yalnızca <img> içinde gösterilen, betik çalıştıramayan türler. SVG bilerek yok; dosya olarak iner. */
+/** Types shown only inside <img>, which cannot run scripts. SVG is deliberately excluded; it downloads as a file. */
 const INLINE_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"]);
 
 export const isInlineImageType = (type: string) => INLINE_IMAGE_TYPES.has(type);
@@ -11,7 +12,7 @@ export const isInlineImageType = (type: string) => INLINE_IMAGE_TYPES.has(type);
 export const isInlineImage = (attachment: Pick<Attachment, "type" | "width" | "height">) =>
   isInlineImageType(attachment.type) && Boolean(attachment.width && attachment.height);
 
-/** Çözülemeyen veya bozuk görsel, görsel gibi davranmasın; düz dosya olarak gönderilir. */
+/** An undecodable or corrupt image must not behave like one; it is sent as a plain file. */
 async function imageSize(file: File) {
   if (!isInlineImageType(file.type)) return {};
   try {
@@ -24,7 +25,7 @@ async function imageSize(file: File) {
   }
 }
 
-const safeName = (name: string) => name.slice(-ATTACHMENT_NAME_MAX) || "dosya";
+const safeName = (name: string) => name.slice(-ATTACHMENT_NAME_MAX) || t.attachments.defaultName;
 
 async function encryptAndUpload(
   conversationId: string,
@@ -47,7 +48,7 @@ export async function uploadFile(conversationId: string, file: File, onProgress:
   );
 }
 
-/** İletme: dosya çözülüp yeni anahtarla yeniden şifrelenir; her ek tek bir sohbete aittir. */
+/** Forwarding: the file is decrypted and re-encrypted with a new key; every attachment belongs to one conversation. */
 export async function reuploadAttachment(
   conversationId: string,
   attachment: Attachment,
@@ -59,8 +60,8 @@ export async function reuploadAttachment(
 }
 
 /**
- * Tür bilgisi gönderenden gelir. Blob adresi uygulamanın kökenini taşıdığı için görsel dışındaki her şey
- * nötr türle üretilir; böylece bir HTML dosyası tarayıcıda açılıp betik çalıştıramaz.
+ * The type comes from the sender. A blob URL carries the app's origin, so everything except images gets a
+ * neutral type; that way an HTML file cannot be opened in the browser and run scripts.
  */
 export async function downloadAttachment(attachment: Attachment, signal?: AbortSignal) {
   const ciphertext = await api.attachment(attachment.id, signal);

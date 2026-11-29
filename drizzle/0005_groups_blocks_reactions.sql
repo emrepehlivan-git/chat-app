@@ -54,6 +54,6 @@ ALTER TABLE "user_reports" ADD CONSTRAINT "user_reports_conversation_id_conversa
 CREATE INDEX "push_subscriptions_user_idx" ON "push_subscriptions" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "user_blocks_blocked_idx" ON "user_blocks" USING btree ("blocked_id");--> statement-breakpoint
 CREATE INDEX "user_reports_reported_idx" ON "user_reports" USING btree ("reported_id","created_at");--> statement-breakpoint
--- Eski gruplarda kurucu bilinmiyor: yönetim yetkisi kaybolmasın diye mevcut üyelerin hepsi yönetici olur.
+-- The creator of older groups is unknown: so admin rights are not lost, every existing member becomes an admin.
 UPDATE "conversation_members" SET "role" = 'admin'
 WHERE "conversation_id" IN (SELECT "id" FROM "conversations" WHERE "type" = 'group');

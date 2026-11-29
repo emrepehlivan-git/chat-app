@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { getCurrentUser, jsonError, unauthorized } from "@/lib/auth";
+import { t } from "@/lib/i18n";
 import { hitLimit } from "@/lib/rate-limit";
 import { escapeLike } from "@/lib/search";
 import { getContactIds } from "@/server/chat-service";
@@ -13,15 +14,15 @@ export async function GET(request: Request) {
   const me = await getCurrentUser();
   if (!me) return unauthorized();
 
-  // Arama kutusu her tuşta (gecikmeli) istek atar; sınır yalnızca toplu taramayı keser.
+  // The search box sends a (debounced) request per keystroke; the limit only stops bulk scraping.
   if (hitLimit(`user-search:${me.id}`, 60, 60_000)) {
-    return jsonError("Çok fazla arama yaptınız. Biraz bekleyin.", 429);
+    return jsonError(t.errors.tooManySearches, 429);
   }
 
   const q = (new URL(request.url).searchParams.get("q") ?? "").trim().slice(0, 48);
   const columns = { id: users.id, username: users.username, displayName: users.displayName };
 
-  // Boş arama tüm kullanıcıları listelemesin; yalnızca sohbet paylaşılan kişiler önerilir.
+  // An empty query must not list every user; only people sharing a conversation are suggested.
   if (!q) {
     const contactIds = await getContactIds(me.id);
     if (contactIds.length === 0) return NextResponse.json({ users: [] });

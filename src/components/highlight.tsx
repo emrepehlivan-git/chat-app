@@ -1,6 +1,6 @@
 import { splitMatches } from "@/lib/search";
 
-/** Eşleşen parçaları işaretler. `active` yalnızca o an seçili arama sonucunda verilir. */
+/** Marks matching parts. `active` is only set on the currently selected search result. */
 export function Highlight({ text, term, active }: { text: string; term: string; active?: boolean }) {
   if (!term) return text;
   return splitMatches(text, term).map((part, index) =>

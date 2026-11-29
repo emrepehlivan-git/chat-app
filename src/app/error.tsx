@@ -2,8 +2,9 @@
 
 import { useEffect } from "react";
 import { reportClientError } from "@/lib/report-error";
+import { t } from "@/lib/i18n";
 
-/** Sayfa çökünce gösterilir. Hata sunucu günlüğüne gider; kullanıcı tekrar deneyebilir. */
+/** Shown when a page crashes. The error goes to the server log; the user can retry. */
 export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     reportClientError(error, error.digest);
@@ -12,17 +13,17 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
   return (
     <div className="gate">
       <main className="gate__panel">
-        <span className="brand">Sohbet</span>
-        <h1 className="gate__title">Bir şeyler ters gitti</h1>
-        <p className="muted">
-          Beklenmeyen bir hata oluştu ve kaydedildi. Mesajlarınız güvende; sayfayı yeniden deneyebilirsiniz.
-        </p>
-        {error.digest && <p className="muted small">Hata kodu: {error.digest}</p>}
+        <span className="brand">{t.app.name}</span>
+        <h1 className="gate__title">{t.errorPage.title}</h1>
+        <p className="muted">{t.errorPage.body}</p>
+        {error.digest && <p className="muted small">{t.common.errorCode(error.digest)}</p>}
         <button className="btn btn--primary btn--block" onClick={reset}>
-          Tekrar dene
+          {t.common.retry}
         </button>
+        {/* A full page load after a crash resets all client state; a client-side Link would keep it. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a className="btn btn--secondary btn--block" href="/chat">
-          Sohbetlere dön
+          {t.common.back}
         </a>
       </main>
     </div>

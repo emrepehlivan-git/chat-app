@@ -14,7 +14,7 @@ export function ModalDialog({
   onClose: () => void;
   labelledBy: string;
   tall?: boolean;
-  /** Varsayılan pencere görünümünün yerine geçer. */
+  /** Replaces the default dialog styling. */
   className?: string;
   children: React.ReactNode;
 }) {

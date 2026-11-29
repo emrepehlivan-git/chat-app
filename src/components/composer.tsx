@@ -1,12 +1,13 @@
 "use client";
 
 import { Check, Paperclip, Pencil, Reply, SendHorizontal, X } from "lucide-react";
-import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getSocket } from "@/lib/socket-client";
 import type { ChatMessage, ReplyRef } from "@/lib/types";
 import { MESSAGE_MAX_LENGTH } from "@/lib/validation";
 import { useChatStore } from "@/stores/chat-store";
 import { AttachmentChip } from "./message-attachments";
+import { t } from "@/lib/i18n";
 
 const TYPING_THROTTLE_MS = 2000;
 const TYPING_IDLE_MS = 3000;
@@ -20,10 +21,10 @@ export function Composer({
   memberName,
 }: {
   conversationId: string;
-  /** Şifreleme anahtarı sorunu varken yazılabilir ama gönderilemez. */
+  /** While there is an encryption key problem the user can type but not send. */
   blocked?: boolean;
   onSend: (body: string, files: File[], replyTo?: ReplyRef) => void;
-  /** Hata metni döner, başarıda null. */
+  /** Returns an error message, or null on success. */
   onEdit: (message: ChatMessage, text: string) => Promise<string | null>;
   memberName: (userId: string) => string;
 }) {
@@ -38,7 +39,8 @@ export function Composer({
   const editing = useChatStore((s) => s.editing[conversationId]);
   const cancelReply = useChatStore((s) => s.cancelReply);
   const endEdit = useChatStore((s) => s.endEdit);
-  const [editError, setEditError] = useState<string | null>(null);
+  // The error belongs to one edit session; starting another reply or edit hides it without an effect.
+  const [editFailure, setEditFailure] = useState<{ messageId: number; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -53,20 +55,22 @@ export function Composer({
     }
   };
 
-  // Sohbetten ayrılınca karşı tarafta "yazıyor" takılı kalmasın.
+  // Leaving the conversation must not leave "typing" stuck on the other side.
   const stopTypingRef = useRef(stopTyping);
-  stopTypingRef.current = stopTyping;
+  useLayoutEffect(() => {
+    stopTypingRef.current = stopTyping;
+  });
   useEffect(() => () => stopTypingRef.current(), []);
 
   useEffect(() => {
-    // Dokunmatik ekranda otomatik odak klavyeyi açıp ekranı kaydırır.
+    // On touch screens autofocus opens the keyboard and scrolls the page.
     if (window.matchMedia("(hover: hover)").matches) inputRef.current?.focus();
   }, [conversationId]);
 
-  // Yanıt veya düzenleme başlayınca yazma alanına geçilsin.
+  // Move to the input when a reply or edit starts.
   const editingId = editing?.message.id;
+  const editError = editFailure && editFailure.messageId === editingId ? editFailure.text : null;
   useEffect(() => {
-    setEditError(null);
     if (!replying && editingId === undefined) return;
     const input = inputRef.current;
     if (!input) return;
@@ -76,7 +80,7 @@ export function Composer({
 
   const onChange = (next: string) => {
     setDraft(conversationId, next);
-    setEditError(null);
+    setEditFailure(null);
     if (!next.trim()) return stopTyping();
 
     const now = Date.now();
@@ -103,7 +107,7 @@ export function Composer({
     setSaving(true);
     const error = await onEdit(editing.message, text);
     setSaving(false);
-    if (error) return setEditError(error);
+    if (error) return setEditFailure({ messageId: editing.message.id, text: error });
     endEdit(conversationId);
     inputRef.current?.focus();
   };
@@ -111,7 +115,7 @@ export function Composer({
   const cancel = () => {
     if (editing) endEdit(conversationId);
     else if (replying) cancelReply(conversationId);
-    setEditError(null);
+    setEditFailure(null);
   };
 
   const submit = () => {
@@ -141,7 +145,7 @@ export function Composer({
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    // Düzenlemede ekler değişmez; yapıştırılan dosya yok sayılır.
+    // Attachments cannot change while editing; pasted files are ignored.
     if (editing) return;
     const pasted = [...event.clipboardData.files];
     if (pasted.length === 0) return;
@@ -160,14 +164,14 @@ export function Composer({
           )}
           <div className="composer__context-text">
             <span className="composer__context-title">
-              {editing ? "Mesajı düzenliyorsunuz" : `${memberName(replying!.senderId)} kişisine yanıt`}
+              {editing ? t.composer.editing : t.composer.replyingTo(memberName(replying!.senderId))}
             </span>
             <span className="muted small truncate">{editing ? editing.message.body : replying!.preview}</span>
           </div>
           <button
             type="button"
             className="icon-btn"
-            aria-label={editing ? "Düzenlemeyi iptal et" : "Yanıtı iptal et"}
+            aria-label={editing ? t.composer.cancelEdit : t.composer.cancelReply}
             onClick={cancel}
           >
             <X size={18} aria-hidden="true" />
@@ -183,7 +187,7 @@ export function Composer({
         <div className="composer__files">
           {files.map((file, index) => (
             <AttachmentChip
-              // Aynı dosya iki kez seçilebilir; ad tek başına benzersiz değildir.
+              // The same file can be picked twice; the name alone is not unique.
               key={`${file.name}:${file.lastModified}:${index}`}
               attachment={file}
               onRemove={() => removeDraftFile(conversationId, index)}
@@ -198,7 +202,7 @@ export function Composer({
         hidden
         onChange={(e) => {
           addDraftFiles(conversationId, [...(e.target.files ?? [])]);
-          // Aynı dosya kaldırılıp yeniden seçilebilsin.
+          // Allow removing and re-picking the same file.
           e.target.value = "";
         }}
       />
@@ -206,8 +210,8 @@ export function Composer({
         <button
           type="button"
           className="icon-btn"
-          aria-label="Dosya veya görsel ekle"
-          title="Dosya veya görsel ekle"
+          aria-label={t.composer.attach}
+          title={t.composer.attach}
           disabled={Boolean(editing)}
           onClick={() => fileInputRef.current?.click()}
         >
@@ -219,15 +223,15 @@ export function Composer({
           rows={1}
           value={value}
           maxLength={MESSAGE_MAX_LENGTH}
-          placeholder={files.length > 0 ? "Açıklama ekleyin" : "Mesaj yazın"}
-          aria-label="Mesaj"
+          placeholder={files.length > 0 ? t.composer.captionPlaceholder : t.composer.messagePlaceholder}
+          aria-label={t.composer.message}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
         />
         <button
           className="icon-btn icon-btn--primary"
-          aria-label={editing ? "Değişikliği kaydet" : "Mesajı gönder"}
+          aria-label={editing ? t.composer.saveEdit : t.composer.send}
           disabled={!canSend}
         >
           {editing ? <Check size={20} aria-hidden="true" /> : <SendHorizontal size={20} aria-hidden="true" />}

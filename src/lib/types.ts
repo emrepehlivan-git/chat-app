@@ -4,9 +4,9 @@ export type PublicUser = {
   displayName: string;
 };
 
-/** Uçtan uca şifreli mesaj. Sunucu bunu olduğu gibi saklar ve iletir, içeriğini okuyamaz. */
+/** End-to-end encrypted message. The server stores and relays it as is and cannot read it. */
 export type MessageEnvelope = {
-  /** v1: içerik düz metindir. v2: içerik JSON'dur (MessageContent). */
+  /** v1: content is plain text. v2: content is JSON (MessageContent). */
   v: 1 | 2;
   senderKeyId: string;
   ephemeralKey: string;
@@ -16,7 +16,7 @@ export type MessageEnvelope = {
   signature: string;
 };
 
-/** Özel anahtarların hesap şifresinden türetilen anahtarla şifrelenmiş kopyası. v1 eski kurtarma anahtarlı biçimdir. */
+/** Private keys encrypted with a key derived from the account password. v1 is the legacy recovery-key format. */
 export type KeyBackup = {
   v: 1 | 2;
   iterations?: number;
@@ -30,13 +30,13 @@ export type KeyBundle = {
   keyId: string;
   encryptionKey: string;
   signingKey: string;
-  /** Sıfırlanan eski anahtarlar, eski mesajların imzasını doğrulamak için saklanır. */
+  /** Retired keys are kept to verify the signatures of older messages. */
   current: boolean;
 };
 
 export type OwnKeyRecord = KeyBundle & { backup: KeyBackup | null };
 
-/** Sunucunun gönderdiği hâli. Şifrelemeden önce yazılmış mesajlarda `body` doludur, sonrakilerde `envelope`. */
+/** As sent by the server. Messages written before encryption have `body`, later ones `envelope`. */
 export type WireMessage = {
   id: number;
   conversationId: string;
@@ -50,13 +50,13 @@ export type WireMessage = {
   reactions: Reaction[];
 };
 
-/** Şifrelenmez; sunucu görür. Kişi başına bir tepki. */
+/** Not encrypted; the server sees it. One reaction per person. */
 export type Reaction = { userId: string; emoji: string };
 
-/** Ek dosyanın şifreli mesajın içinde taşınan bilgileri. Sunucu yalnızca `id` ve boyutu görür. */
+/** Attachment details carried inside the encrypted message. The server only sees `id` and size. */
 export type Attachment = {
   id: string;
-  /** Dosyaya özel AES-256-GCM anahtarı. */
+  /** Per-file AES-256-GCM key. */
   key: string;
   iv: string;
   name: string;
@@ -66,24 +66,24 @@ export type Attachment = {
   height?: number;
 };
 
-/** v2 zarfın şifreli içeriği. */
+/** Encrypted content of a v2 envelope. */
 export type MessageContent = {
   text: string;
   forwarded: boolean;
   attachments: Attachment[];
-  /** Yanıtlanan mesajın kısa alıntısı; şifreli içeriğin parçasıdır, sunucu hangi mesaja yanıt verildiğini görmez. */
+  /** Short quote of the replied-to message; part of the encrypted content, so the server cannot see what was replied to. */
   replyTo?: ReplyRef;
-  /** Düzenlenmiş sürüm. İmzalı içerikte olduğu için sunucu etiketi sahteleyemez. */
+  /** Edited version. Part of the signed content, so the server cannot forge the label. */
   edited?: boolean;
 };
 
 export type ReplyRef = { id: number; senderId: string; preview: string };
 
 /**
- * encrypted: imza doğrulandı ve çözüldü.
- * failed: çözülemedi veya imza geçersiz; `body` boştur.
- * legacy: şifreleme gelmeden önce düz metin olarak saklanmış.
- * deleted: gönderen herkesten sildi; içerik sunucudan da kalktı.
+ * encrypted: signature verified and decrypted.
+ * failed: could not be decrypted or the signature is invalid; `body` is empty.
+ * legacy: stored as plain text before encryption existed.
+ * deleted: the sender deleted it for everyone; the content is gone from the server too.
  */
 export type MessageSecurity = "encrypted" | "failed" | "legacy" | "deleted";
 
@@ -118,22 +118,22 @@ export type WireConversationSummary = ConversationFields & { lastMessage: WireMe
 export type ConversationSummary = ConversationFields & { lastMessage: ChatMessage | null };
 
 export type WireMessagePage = {
-  messages: WireMessage[]; // eskiden yeniye
+  messages: WireMessage[]; // oldest to newest
   nextCursor: number | null;
 };
 
 export type MessagePage = {
-  messages: ChatMessage[]; // eskiden yeniye
+  messages: ChatMessage[]; // oldest to newest
   nextCursor: number | null;
 };
 
 export type SendAck =
   | { ok: true; message: WireMessage }
-  /** stale_keys: alıcı anahtarları güncel değil; istemci yenileyip yeniden şifreler. */
-  /** blocked: birebir sohbette engel var veya karşı hesap silinmiş. */
+  /** stale_keys: recipient keys are out of date; the client refreshes them and re-encrypts. */
+  /** blocked: a block exists in the direct conversation or the other account was deleted. */
   /**
-   * memberIds: stale_keys ile gelir; zarfın şifrelenmesi gereken kişiler. İstemcinin üye listesi eskiyse
-   * (ör. gruba yeni biri eklendi) veya düzenlenen mesajı görmeyen üyeler varsa yeniden şifreleme buna göre yapılır.
+   * memberIds: sent with stale_keys; the people the envelope must be encrypted for. Used for the retry when
+   * the client's member list is stale (e.g. someone joined the group) or some members cannot see the edited message.
    */
   | { ok: false; error: string; code?: "stale_keys" | "blocked"; memberIds?: string[] };
 
@@ -142,26 +142,26 @@ export type DeleteAck = { ok: true } | { ok: false; error: string };
 export type EditAck = SendAck;
 export type ReactionEvent = MessageRef & { userId: string; emoji: string | null };
 export type MessageRef = { conversationId: string; messageId: number };
-/** hidden: "Sohbeti sil" (listeden de kalkar). false: "Sohbeti temizle". */
+/** hidden: "delete chat" (also leaves the list). false: "clear chat". */
 export type ConversationClear = { conversationId: string; hidden: boolean };
 
 export type ServerToClientEvents = {
   "message:new": (message: WireMessage) => void;
-  /** Mesaj herkesten silindi. */
+  /** Message deleted for everyone. */
   "message:deleted": (payload: MessageRef) => void;
-  /** Kullanıcı mesajı kendinden sildi; yalnızca kendi diğer cihazlarına gider. */
+  /** The user deleted the message for themselves; sent only to their own other devices. */
   "message:hidden": (payload: MessageRef) => void;
   "conversation:new": (payload: { conversationId: string }) => void;
-  /** Mesajın metni düzenlendi; yeni zarf gelir. */
+  /** The message text was edited; carries the new envelope. */
   "message:edited": (message: WireMessage) => void;
   "message:reaction": (payload: ReactionEvent) => void;
-  /** Grup adı, üyeler veya roller değişti. */
+  /** Group name, members or roles changed. */
   "conversation:updated": (payload: { conversationId: string }) => void;
-  /** Kullanıcı gruptan çıkarıldı veya ayrıldı; sohbet bu kullanıcının listesinden kalkar. */
+  /** The user was removed from or left the group; the conversation leaves their list. */
   "conversation:removed": (payload: { conversationId: string }) => void;
-  /** Engelleme listesi değişti; yalnızca kendi cihazlarına gider. */
+  /** The block list changed; sent only to the user's own devices. */
   "blocks:updated": () => void;
-  /** Kullanıcı sohbeti kendisi için temizledi veya sildi; yalnızca kendi cihazlarına gider. */
+  /** The user cleared or deleted the conversation for themselves; sent only to their own devices. */
   "conversation:cleared": (payload: ConversationClear) => void;
   "conversation:read": (payload: {
     conversationId: string;
@@ -193,7 +193,7 @@ export type ClientToServerEvents = {
     payload: { messageId: number; emoji: string | null },
     ack: (result: DeleteAck) => void,
   ) => void;
-  /** Kişi listesi değişince (yeni sohbet, yeni üye) çevrimiçi bilgisini yeniden ister. */
+  /** Requests presence again after the contact list changes (new conversation, new member). */
   "presence:sync": () => void;
   typing: (payload: { conversationId: string; isTyping: boolean }) => void;
   "conversation:read": (payload: { conversationId: string; messageId: number }) => void;

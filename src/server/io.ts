@@ -3,7 +3,7 @@ import type { ClientToServerEvents, ServerToClientEvents } from "@/lib/types";
 
 export type ChatServer = Server<ClientToServerEvents, ServerToClientEvents>;
 
-// Rota işleyicileri server.ts ile aynı modül örneğini paylaşmaz; sunucuya globalThis üzerinden ulaşırlar.
+// Route handlers do not share server.ts's module instance; they reach the server through globalThis.
 const store = globalThis as unknown as { __chatIO?: ChatServer };
 
 export const setIO = (io: ChatServer) => {

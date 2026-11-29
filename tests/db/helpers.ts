@@ -7,13 +7,13 @@ import type { MessageEnvelope } from "@/lib/types";
 import { saveMessage } from "@/server/chat-service";
 
 /**
- * Veritabanı testleri her testten önce bütün tabloları boşaltır. Yanlışlıkla geliştirme veya üretim
- * veritabanına bağlanılmasın diye veritabanı adında "test" geçmesi zorunludur.
+ * Database tests empty every table before each test. To avoid ever touching a development or production
+ * database by mistake, the database name must contain "test".
  */
 const url = process.env.DATABASE_URL ?? "";
 const dbName = url.split("/").at(-1)?.split("?")[0] ?? "";
 if (!/test/i.test(dbName)) {
-  throw new Error(`Veritabanı testleri yalnızca adında "test" geçen veritabanında çalışır (şu an: "${dbName}").`);
+  throw new Error(`Database tests only run against a database whose name contains "test" (got: "${dbName}").`);
 }
 
 let migrated: Promise<unknown> | null = null;
@@ -21,7 +21,7 @@ let migrated: Promise<unknown> | null = null;
 export async function resetDatabase() {
   migrated ??= migrate(db, { migrationsFolder: "./drizzle" });
   await migrated;
-  // users ve conversations'a bağlı her şey (mesajlar, üyelikler, ekler, anahtarlar...) zincirleme silinir.
+  // Everything hanging off users and conversations (messages, memberships, attachments, keys...) cascades.
   await db.execute(sql`truncate table users, conversations restart identity cascade`);
 }
 
@@ -42,7 +42,7 @@ export async function setKey(userId: string, keyId: string) {
   return keyId;
 }
 
-/** Sunucu zarfın içini okumaz; testte yalnızca alıcı listesi önemlidir. */
+/** The server never reads inside the envelope; only the recipient list matters in tests. */
 export function fakeEnvelope(recipients: { userId: string; keyId: string }[], senderKeyId = "k"): MessageEnvelope {
   return {
     v: 2,
@@ -63,6 +63,6 @@ export async function send(conversationId: string, senderId: string, clientId = 
     envelope: fakeEnvelope([{ userId: senderId, keyId: "k" }]),
     attachmentIds: [],
   });
-  if (!result) throw new Error("Mesaj kaydedilemedi");
+  if (!result) throw new Error("Message could not be saved");
   return result;
 }

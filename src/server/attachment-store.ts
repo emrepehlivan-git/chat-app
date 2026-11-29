@@ -10,15 +10,15 @@ import { db } from "@/db";
 import { attachments } from "@/db/schema";
 import { logger } from "@/lib/logger";
 
-/** Sunucu yalnızca şifreli baytları görür; dosya adı diskte de rastgele kimliktir. */
+/** The server only ever sees encrypted bytes; the file name on disk is a random id as well. */
 const UNLINKED_TTL_MS = 24 * 60 * 60 * 1000;
-/** Bir mesajın en fazla 10 × 50 MB eki olur; gönderilmemiş yüklemeler bunun iki katıyla sınırlı. */
+/** A message holds at most 10 × 50 MB; unsent uploads are capped at twice that. */
 const UNLINKED_QUOTA_BYTES = 1024 * 1024 * 1024;
 
-// Klasör çalışma anında belli olur; derleyici projenin tamamını bu yolun içeriği sanmasın.
+// The directory is only known at runtime; keep the bundler from treating the whole project as its contents.
 const uploadDir = () => path.resolve(/*turbopackIgnore: true*/ process.env.UPLOAD_DIR || "data/uploads");
 
-/** Kimlik her zaman veritabanından veya doğrulanmış UUID'den gelir; yol dışına çıkamaz. */
+/** The id always comes from the database or a validated UUID, so the path cannot escape the directory. */
 export const attachmentPath = (id: string) => path.join(/*turbopackIgnore: true*/ uploadDir(), id);
 
 export class UploadTooLargeError extends Error {}
@@ -31,7 +31,7 @@ export async function unlinkedQuotaExceeded(uploaderId: string) {
   return Number(row.total) >= UNLINKED_QUOTA_BYTES;
 }
 
-/** Akışı boyut sınırıyla diske yazar, kaydı oluşturur. Yarım kalan yükleme iz bırakmaz. */
+/** Streams the body to disk with a size cap and creates the row. An aborted upload leaves nothing behind. */
 export async function storeAttachment(input: {
   conversationId: string;
   uploaderId: string;
@@ -55,7 +55,7 @@ export async function storeAttachment(input: {
 
   try {
     await pipeline(Readable.fromWeb(input.body as NodeWebStream), limiter, createWriteStream(temp, { flags: "wx" }));
-    if (size < input.minBytes) throw new RangeError("Şifreli dosya çok kısa.");
+    if (size < input.minBytes) throw new RangeError("Encrypted file is too short.");
     await rename(temp, target);
     await db.insert(attachments).values({
       id,
@@ -73,7 +73,7 @@ export async function storeAttachment(input: {
 export async function removeAttachmentFiles(ids: string[]) {
   const results = await Promise.allSettled(ids.map((id) => rm(attachmentPath(id), { force: true })));
   results.forEach((result, index) => {
-    if (result.status === "rejected") logger.error("Ek dosya silinemedi", { err: result.reason, attachmentId: ids[index] });
+    if (result.status === "rejected") logger.error("Failed to delete attachment file", { err: result.reason, attachmentId: ids[index] });
   });
 }
 
@@ -85,11 +85,11 @@ export async function purgeOrphanAttachments() {
     .where(and(isNull(attachments.messageId), lt(attachments.createdAt, cutoff)));
   if (orphans.length === 0) return;
   const ids = orphans.map((o) => o.id);
-  // Bu arada bir mesaja bağlanan ek silinmesin.
+  // Do not delete an attachment that got linked to a message in the meantime.
   const removed = await db
     .delete(attachments)
     .where(and(inArray(attachments.id, ids), isNull(attachments.messageId)))
     .returning({ id: attachments.id });
   await removeAttachmentFiles(removed.map((r) => r.id));
-  if (removed.length > 0) logger.info("Sahipsiz ekler temizlendi", { count: removed.length });
+  if (removed.length > 0) logger.info("Orphaned attachments purged", { count: removed.length });
 }

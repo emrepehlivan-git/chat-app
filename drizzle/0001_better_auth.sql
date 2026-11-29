@@ -1,5 +1,5 @@
--- Better Auth'a geçiş. Kullanıcılar ve şifreleri korunur; eski oturumlar taşınamaz
--- (yalnızca token özeti tutuluyordu), bu yüzden herkes bir kez yeniden giriş yapar.
+-- Migration to Better Auth. Users and their passwords are kept; old sessions cannot be carried over
+-- (only a token digest was stored), so everyone signs in once more.
 DROP TABLE "sessions";--> statement-breakpoint
 CREATE TABLE "sessions" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,

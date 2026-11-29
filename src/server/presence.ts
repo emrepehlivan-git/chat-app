@@ -1,19 +1,19 @@
 import { blockedAmong, getContactIds } from "./chat-service";
 
-// Kullanıcı başına açık bağlantı sayısı. Tek süreçlik; yatay ölçeklemede Redis adapter gerekir.
+// Open connections per user. Single-process only; horizontal scaling needs a Redis adapter.
 const store = globalThis as unknown as { __chatPresence?: Map<string, number> };
 const connectionCounts = (store.__chatPresence ??= new Map<string, number>());
 
 export const isOnline = (userId: string) => (connectionCounts.get(userId) ?? 0) > 0;
 
-/** Bağlantı sayısını artırır; kullanıcı yeni çevrimiçi olduysa true döner. */
+/** Increments the connection count; returns true if the user just came online. */
 export function connect(userId: string) {
   const count = (connectionCounts.get(userId) ?? 0) + 1;
   connectionCounts.set(userId, count);
   return count === 1;
 }
 
-/** Bağlantı sayısını azaltır; kullanıcı çevrimdışı olduysa true döner. */
+/** Decrements the connection count; returns true if the user just went offline. */
 export function disconnect(userId: string) {
   const remaining = (connectionCounts.get(userId) ?? 1) - 1;
   if (remaining > 0) {
@@ -25,8 +25,8 @@ export function disconnect(userId: string) {
 }
 
 /**
- * Çevrimiçi bilgisini görebilecek kişiler: en az bir sohbeti paylaşan ve aralarında engel olmayanlar.
- * Tanımadığı biri kullanıcının ne zaman çevrimiçi olduğunu izleyemesin.
+ * Who may see this user's presence: people sharing at least one conversation with no block between them.
+ * A stranger must not be able to track when someone is online.
  */
 export async function presenceAudience(userId: string) {
   const contacts = await getContactIds(userId);

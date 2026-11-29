@@ -1,7 +1,7 @@
 import { isInlineImage } from "./attachments";
+import { LOCALE, t } from "./i18n";
 import type { ChatMessage, ConversationSummary, PublicUser } from "./types";
 
-const LOCALE = "tr-TR";
 const timeFormat = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit" });
 const shortDate = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short" });
 const longDate = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long", year: "numeric" });
@@ -17,14 +17,14 @@ function dayDifference(iso: string) {
 export function formatListTime(iso: string) {
   const diff = dayDifference(iso);
   if (diff === 0) return formatTime(iso);
-  if (diff === 1) return "Dün";
+  if (diff === 1) return t.time.yesterday;
   return shortDate.format(new Date(iso));
 }
 
 export function formatDay(iso: string) {
   const diff = dayDifference(iso);
-  if (diff === 0) return "Bugün";
-  if (diff === 1) return "Dün";
+  if (diff === 0) return t.time.today;
+  if (diff === 1) return t.time.yesterday;
   return longDate.format(new Date(iso));
 }
 
@@ -38,14 +38,14 @@ export function formatBytes(bytes: number) {
   return `${sizeFormat.format(bytes / (1024 * 1024))} MB`;
 }
 
-/** Sohbet listesi ve iletme penceresi için tek satırlık özet. */
+/** One-line summary for the conversation list and the forward dialog. */
 export function messagePreview(message: ChatMessage) {
-  if (message.security === "deleted") return "Bu mesaj silindi";
-  if (message.security === "failed") return "Mesaj çözülemedi";
+  if (message.security === "deleted") return t.preview.deleted;
+  if (message.security === "failed") return t.preview.failed;
   if (message.body) return message.body;
   const { attachments } = message;
-  if (attachments.length > 1) return `${attachments.length} dosya`;
-  if (attachments.length === 1) return isInlineImage(attachments[0]) ? "Fotoğraf" : attachments[0].name;
+  if (attachments.length > 1) return t.preview.files(attachments.length);
+  if (attachments.length === 1) return isInlineImage(attachments[0]) ? t.preview.photo : attachments[0].name;
   return "";
 }
 
@@ -60,12 +60,12 @@ export function otherMember(conversation: ConversationSummary, myId: string): Pu
 }
 
 export function conversationTitle(conversation: ConversationSummary, myId: string) {
-  if (conversation.type === "group") return conversation.name ?? "Grup";
-  // Birebir sohbette karşı taraf yoksa hesabını silmiştir.
-  return otherMember(conversation, myId)?.displayName ?? "Silinmiş hesap";
+  if (conversation.type === "group") return conversation.name ?? t.conversation.groupFallback;
+  // In a direct conversation a missing other member means they deleted their account.
+  return otherMember(conversation, myId)?.displayName ?? t.conversation.deletedAccount;
 }
 
-/** crypto.randomUUID yalnızca güvenli bağlamda var; yerel ağdan HTTP ile açılınca da çalışsın. */
+/** crypto.randomUUID only exists in secure contexts; keep working when opened over plain HTTP on a LAN. */
 export function newClientId() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
   const b = crypto.getRandomValues(new Uint8Array(16));

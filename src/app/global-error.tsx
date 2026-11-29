@@ -2,10 +2,11 @@
 
 import { useEffect } from "react";
 import { reportClientError } from "@/lib/report-error";
+import { t } from "@/lib/i18n";
 
 /**
- * Kök yerleşimin kendisi çökerse gösterilir. Bu durumda globals.css ve yazı tipleri de yüklenmemiş
- * olabilir; bu yüzden stiller satır içidir.
+ * Shown when the root layout itself crashes. globals.css and fonts may not have loaded in that case,
+ * so styles are inline.
  */
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
@@ -13,7 +14,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
   }, [error]);
 
   return (
-    <html lang="tr">
+    <html lang={t.htmlLang}>
       <body
         style={{
           margin: 0,
@@ -28,12 +29,12 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
       >
         <main style={{ width: "min(480px, 100%)", padding: 32, borderRadius: 24, background: "#ebe6d9" }}>
           <h1 style={{ margin: "0 0 12px", fontFamily: "Georgia, serif", fontWeight: 400, fontSize: 32 }}>
-            Uygulama açılamadı
+            {t.errorPage.globalTitle}
           </h1>
           <p style={{ margin: "0 0 16px", color: "#535f59" }}>
-            Beklenmeyen bir hata oluştu ve kaydedildi. Tekrar deneyin; sorun sürerse sayfayı yenileyin.
+            {t.errorPage.globalBody}
           </p>
-          {error.digest && <p style={{ margin: "0 0 16px", color: "#535f59", fontSize: 14 }}>Hata kodu: {error.digest}</p>}
+          {error.digest && <p style={{ margin: "0 0 16px", color: "#535f59", fontSize: 14 }}>{t.common.errorCode(error.digest)}</p>}
           <button
             onClick={reset}
             style={{
@@ -48,7 +49,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
               cursor: "pointer",
             }}
           >
-            Tekrar dene
+            {t.common.retry}
           </button>
         </main>
       </body>

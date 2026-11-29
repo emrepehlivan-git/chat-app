@@ -1,4 +1,4 @@
-// Tek süreçlik sabit pencere sayacı. Birden çok örnekte çalışırken Redis gibi ortak bir depo gerekir.
+// Single-process fixed-window counter. Running several instances requires a shared store such as Redis.
 type Bucket = { count: number; resetAt: number };
 
 const store = globalThis as unknown as { __chatLimits?: Map<string, Bucket> };

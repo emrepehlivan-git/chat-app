@@ -8,8 +8,8 @@ import { useDebouncedValue } from "./use-debounced-value";
 const EMPTY_MATCHES: number[] = [];
 
 /**
- * Sohbet içi arama durumu. Mesajlar uçtan uca şifreli olduğu için çözülmüş mesajlarda tarayıcıda çalışır.
- * Eşleşmeler en yeniden eskiye sıralıdır; seçim konumla değil kimlikle tutulur.
+ * In-conversation search state. Messages are end-to-end encrypted, so it runs in the browser over decrypted messages.
+ * Matches are ordered newest to oldest; the selection is tracked by id, not position.
  */
 export function useMessageSearch(messages: ChatMessage[]) {
   const [open, setOpen] = useState(false);
@@ -32,7 +32,7 @@ export function useMessageSearch(messages: ChatMessage[]) {
   const activeId = selectedId !== null && matches.includes(selectedId) ? selectedId : (matches[0] ?? null);
   const position = activeId === null ? -1 : matches.indexOf(activeId);
 
-  /** +1 daha eski, -1 daha yeni; uçlarda başa sarar. */
+  /** +1 is older, -1 is newer; wraps around at the ends. */
   const step = (direction: 1 | -1) => {
     if (matches.length === 0) return;
     setSelectedId(matches[(position + direction + matches.length) % matches.length]);

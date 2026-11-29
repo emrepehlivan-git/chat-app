@@ -1,6 +1,6 @@
 /**
- * Sunucu günlüğü. Üretimde her satır tek bir JSON nesnesidir (Docker, Loki, CloudWatch gibi toplayıcılar
- * doğrudan okur); geliştirmede okunaklı tek satır yazılır. Mesaj içeriği, şifre veya anahtar asla yazılmaz.
+ * Server logger. In production every line is a single JSON object (read directly by collectors such as
+ * Docker, Loki or CloudWatch); in development a readable single line. Never logs message content, passwords or keys.
  */
 
 type Level = "debug" | "info" | "warn" | "error";

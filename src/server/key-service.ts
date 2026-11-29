@@ -13,7 +13,7 @@ const toBundle = (row: KeyRow): KeyBundle => ({
   current: row.retiredAt === null,
 });
 
-/** Yedek bu sorguda yer almaz; yalnızca sahibine getOwnKey ile verilir. */
+/** The backup is never part of this query; only its owner gets it, via getOwnKey. */
 export async function listKeys(userIds: string[]) {
   if (userIds.length === 0) return [];
   const rows = await db.select().from(userKeys).where(inArray(userKeys.userId, userIds));
@@ -29,7 +29,7 @@ export async function getOwnKey(userId: string): Promise<OwnKeyRecord | null> {
   return row ? { ...toBundle(row), backup: row.backup } : null;
 }
 
-/** Yeni anahtarı güncel yapar; eskisini emekli edip yedeğini siler. Araya başka anahtar girdiyse false döner. */
+/** Makes the new key current, retiring the old one and dropping its backup. Returns false if another key got in first. */
 export async function publishKey(input: {
   userId: string;
   keyId: string;
@@ -58,7 +58,7 @@ export async function publishKey(input: {
       return true;
     });
   } catch (error) {
-    // İki cihaz aynı anda ilk anahtarını yayımlarsa kilitlenecek satır yoktur; karar benzersiz indekste verilir.
+    // If two devices publish their first key at once there is no row to lock; the unique index decides.
     for (let cause = error; cause instanceof Error; cause = cause.cause) {
       if ((cause as Error & { code?: string }).code === "23505") return false;
     }

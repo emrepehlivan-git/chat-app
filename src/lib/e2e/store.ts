@@ -1,10 +1,11 @@
 import type { Identity } from "./crypto";
 
 /**
- * Cihazdaki anahtar deposu. CryptoKey nesneleri IndexedDB'ye çıkarılamaz hâlde yazılır.
- * Görülen anahtarlar (pins) çıkışta silinmez: yeniden girişte değişen bir anahtar yine fark edilsin.
+ * On-device key store. CryptoKey objects are written to IndexedDB as non-extractable.
+ * Seen keys (pins) survive sign-out, so a key that changed is still noticed after signing in again.
  */
 
+// Renaming the database would orphan the identities already stored on users' devices.
 const DB_NAME = "sohbet-e2e";
 const IDENTITIES = "identities";
 const PINS = "pins";
@@ -12,10 +13,10 @@ const PINS = "pins";
 export type KeyPin = {
   ownerId: string;
   userId: string;
-  /** Bu cihazın son gördüğü anahtar. */
+  /** The key this device saw last. */
   keyId: string;
   verified: boolean;
-  /** Anahtar değişti ve kullanıcı bildirimi henüz kapatmadı. */
+  /** The key changed and the user has not dismissed the notice yet. */
   keyChanged?: boolean;
 };
 

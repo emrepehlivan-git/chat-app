@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, jsonError, unauthorized } from "@/lib/auth";
+import { t } from "@/lib/i18n";
 import { MESSAGE_PAGE_MAX } from "@/lib/validation";
 import { isMember, listMessages } from "@/server/chat-service";
 
@@ -20,10 +21,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     before: searchParams.get("before") ?? undefined,
     limit: searchParams.get("limit") ?? undefined,
   });
-  if (!parsed.success) return jsonError("İstek geçersiz.", 400);
+  if (!parsed.success) return jsonError(t.errors.invalidRequest, 400);
 
-  // Başka birinin sohbetinin varlığını açığa çıkarmamak için 403 yerine 404.
-  if (!(await isMember(parsed.data.id, me.id))) return jsonError("Sohbet bulunamadı.", 404);
+  // 404 instead of 403 so the existence of someone else's conversation is not revealed.
+  if (!(await isMember(parsed.data.id, me.id))) return jsonError(t.errors.conversationNotFound, 404);
 
   return NextResponse.json(await listMessages(parsed.data.id, me.id, parsed.data.before, parsed.data.limit));
 }

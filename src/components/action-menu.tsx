@@ -4,8 +4,11 @@ import { EllipsisVertical, Forward, type LucideIcon, Pencil, Reply, Trash2 } fro
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { REACTIONS } from "@/lib/validation";
+import { t } from "@/lib/i18n";
 
 const VIEWPORT_GAP = 8;
+/** Matches menuitem, menuitemradio and menuitemcheckbox. */
+const MENU_ITEM = "[role^=menuitem]";
 
 export type ActionMenuItem = { label: string; icon: LucideIcon; onSelect: () => void; danger?: boolean };
 
@@ -20,46 +23,42 @@ export function MessageMenu({
   onEdit?: () => void;
   onForward?: () => void;
   onDelete: () => void;
-  /** Tepki verilebiliyorsa kişinin mevcut tepkisi ve seçim işlevi. */
+  /** When reactions are allowed: the person's current reaction and the picker callback. */
   reaction?: { current: string | null; onPick: (emoji: string | null) => void };
 }) {
   const items: ActionMenuItem[] = [
-    ...(onReply ? [{ label: "Yanıtla", icon: Reply, onSelect: onReply }] : []),
-    ...(onEdit ? [{ label: "Düzenle", icon: Pencil, onSelect: onEdit }] : []),
-    ...(onForward ? [{ label: "İlet", icon: Forward, onSelect: onForward }] : []),
-    { label: "Sil", icon: Trash2, onSelect: onDelete },
+    ...(onReply ? [{ label: t.messageMenu.reply, icon: Reply, onSelect: onReply }] : []),
+    ...(onEdit ? [{ label: t.messageMenu.edit, icon: Pencil, onSelect: onEdit }] : []),
+    ...(onForward ? [{ label: t.messageMenu.forward, icon: Forward, onSelect: onForward }] : []),
+    { label: t.messageMenu.delete, icon: Trash2, onSelect: onDelete },
   ];
   return (
     <ActionMenu
-      label="Mesaj seçenekleri"
+      label={t.messageMenu.label}
       items={items}
       buttonClassName={(open) => `msg__more${open ? " msg__more--open" : ""}`}
       iconSize={16}
       header={
-        reaction &&
-        ((close) => (
-          <div className="menu__reactions" role="group" aria-label="Tepki ver">
+        reaction && (
+          <div className="menu__reactions" role="group" aria-label={t.messageMenu.react}>
             {REACTIONS.map((emoji) => {
               const active = reaction.current === emoji;
               return (
                 <button
                   key={emoji}
                   type="button"
-                  role="menuitem"
+                  role="menuitemradio"
                   className={`menu__reaction${active ? " menu__reaction--active" : ""}`}
-                  aria-label={active ? `${emoji} tepkisini kaldır` : `${emoji} tepkisi ver`}
-                  aria-pressed={active}
-                  onClick={() => {
-                    close();
-                    reaction.onPick(active ? null : emoji);
-                  }}
+                  aria-label={active ? t.messageMenu.removeReaction(emoji) : t.messageMenu.addReaction(emoji)}
+                  aria-checked={active}
+                  onClick={() => reaction.onPick(active ? null : emoji)}
                 >
                   {emoji}
                 </button>
               );
             })}
           </div>
-        ))
+        )
       }
     />
   );
@@ -76,8 +75,8 @@ export function ActionMenu({
   items: ActionMenuItem[];
   buttonClassName: (open: boolean) => string;
   iconSize?: number;
-  /** Öğelerin üstünde gösterilir (ör. tepki satırı). */
-  header?: (close: () => void) => ReactNode;
+  /** Shown above the items (e.g. the reaction row). Any element with a menuitem role closes the menu when clicked. */
+  header?: ReactNode;
 }) {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const [open, setOpen] = useState(false);
@@ -90,7 +89,7 @@ export function ActionMenu({
     if (restoreFocus) buttonRef.current?.focus();
   };
 
-  // Sohbet kaydırılabilir alandır; menü kesilmesin diye gövdeye taşınır ve ekrana sığdırılır.
+  // The chat is a scroll container; the menu is portalled to the body so it is not clipped, and kept on screen.
   useLayoutEffect(() => {
     if (!open || !menuRef.current || !buttonRef.current) return;
     const anchor = buttonRef.current.getBoundingClientRect();
@@ -103,7 +102,7 @@ export function ActionMenu({
         window.innerWidth - menu.width - VIEWPORT_GAP,
       ),
     });
-    menuRef.current.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    menuRef.current.querySelector<HTMLElement>(MENU_ITEM)?.focus();
   }, [open]);
 
   useEffect(() => {
@@ -131,16 +130,12 @@ export function ActionMenu({
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
-    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>(MENU_ITEM) ?? [])];
     const index = items.indexOf(document.activeElement as HTMLElement);
     const step = event.key === "ArrowDown" ? 1 : -1;
     items[(index + step + items.length) % items.length]?.focus();
   };
 
-  const choose = (action: () => void) => {
-    close(false);
-    action();
-  };
 
   return (
     <>
@@ -165,15 +160,19 @@ export function ActionMenu({
             aria-label={label}
             style={position ?? { visibility: "hidden", top: 0, left: 0 }}
             onKeyDown={onKeyDown}
+            // Picking any item (a regular item or a reaction) closes the menu after its own handler runs.
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest(MENU_ITEM)) close(false);
+            }}
           >
-            {header?.(() => close(false))}
+            {header}
             {items.map(({ label: itemLabel, icon: Icon, onSelect, danger }) => (
               <button
                 key={itemLabel}
                 type="button"
                 className={`menu__item${danger ? " menu__item--danger" : ""}`}
                 role="menuitem"
-                onClick={() => choose(onSelect)}
+                onClick={onSelect}
               >
                 <Icon size={16} aria-hidden="true" />
                 {itemLabel}

@@ -4,14 +4,14 @@ import * as schema from "./schema";
 
 type Db = NodePgDatabase<typeof schema>;
 
-// server.ts ile Next rotaları ayrı paketlenir ama aynı süreçte çalışır; tek havuz paylaşılsın.
+// server.ts and the Next routes are bundled separately but run in one process; share a single pool.
 const store = globalThis as unknown as { __chatDb?: Db; __chatPool?: Pool };
 
 export const pool =
   store.__chatPool ?? new Pool({
     connectionString: process.env.DATABASE_URL,
     max: 10,
-    // Havuz doluysa istek sonsuza kadar beklemesin; hata dönsün ve günlüğe düşsün.
+    // When the pool is exhausted, fail and log instead of waiting forever.
     connectionTimeoutMillis: 10_000,
   });
 export const db: Db = store.__chatDb ?? drizzle({ client: pool, schema });

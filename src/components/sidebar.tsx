@@ -15,6 +15,7 @@ import { useChatStore } from "@/stores/chat-store";
 import { Avatar } from "./avatar";
 import { useMe } from "./chat-shell";
 import { Highlight } from "./highlight";
+import { t } from "@/lib/i18n";
 
 export function Sidebar({ activeId }: { activeId?: string }) {
   const me = useMe();
@@ -37,23 +38,23 @@ export function Sidebar({ activeId }: { activeId?: string }) {
 
   const logout = useMutation({
     mutationFn: async () => {
-      // Oturum kapanmadan: sunucudaki abonelik bu oturuma bağlı, tarayıcıdaki de bu cihazda kalmasın.
+      // Before the session ends: the server-side subscription is tied to this session, and the browser's must not stay on this device.
       await dropPushSubscription();
       await signOut();
       await closeSession(me.id);
     },
-    // Tam sayfa yönlendirme önbelleği ve socket'i de sıfırlar.
+    // A full page navigation also resets the cache and the socket.
     onSuccess: () => window.location.assign("/login"),
   });
 
   return (
-    <aside className="sidebar" aria-label="Sohbetler">
+    <aside className="sidebar" aria-label={t.sidebar.label}>
       <div className="sidebar__head">
-        <span className="brand">Sohbet</span>
+        <span className="brand">{t.app.name}</span>
         <button
           className="icon-btn"
-          aria-label="Yeni sohbet başlat"
-          title="Yeni sohbet"
+          aria-label={t.sidebar.newChat}
+          title={t.sidebar.newChatShort}
           onClick={() => setNewChatOpen(true)}
         >
           <SquarePen size={20} aria-hidden="true" />
@@ -62,7 +63,7 @@ export function Sidebar({ activeId }: { activeId?: string }) {
 
       {connection === "disconnected" && (
         <div className="conn-banner" role="status">
-          Bağlantı koptu. Yeniden bağlanılıyor…
+          {t.sidebar.reconnecting}
         </div>
       )}
 
@@ -77,29 +78,29 @@ export function Sidebar({ activeId }: { activeId?: string }) {
             onKeyDown={(e) => {
               if (e.key === "Escape") setSearch("");
             }}
-            placeholder="Sohbetlerde ara"
-            aria-label="Sohbetlerde ara"
+            placeholder={t.sidebar.search}
+            aria-label={t.sidebar.search}
             maxLength={100}
           />
         </div>
       )}
 
       <nav className="sidebar__list">
-        {isPending && <p className="sidebar__empty">Sohbetler yükleniyor…</p>}
+        {isPending && <p className="sidebar__empty">{t.sidebar.loading}</p>}
         {isError && (
           <p className="sidebar__empty">
-            Sohbetler yüklenemedi.{" "}
+            {t.sidebar.loadFailed}{" "}
             <button className="text-btn" onClick={() => refetch()}>
-              Tekrar deneyin
+              {t.common.retryPlease}
             </button>
           </p>
         )}
         {conversations?.length === 0 && (
-          <p className="sidebar__empty">Henüz sohbetiniz yok. Birini arayıp ilk mesajı gönderin.</p>
+          <p className="sidebar__empty">{t.sidebar.empty}</p>
         )}
         {term && visible?.length === 0 && (
           <p className="sidebar__empty" role="status">
-            Bu aramayla eşleşen sohbet yok.
+            {t.sidebar.noMatch}
           </p>
         )}
         {visible?.map((conversation) => (
@@ -115,8 +116,8 @@ export function Sidebar({ activeId }: { activeId?: string }) {
       <div className="sidebar__foot">
         <button
           className="sidebar__me"
-          aria-label={`Profili düzenle: ${me.displayName}`}
-          title="Profili düzenle"
+          aria-label={t.sidebar.editProfile(me.displayName)}
+          title={t.sidebar.editProfileShort}
           onClick={() => setProfileOpen(true)}
         >
           <Avatar name={me.displayName} small />
@@ -127,16 +128,16 @@ export function Sidebar({ activeId }: { activeId?: string }) {
         </button>
         <button
           className="icon-btn"
-          aria-label="Ayarlar"
-          title="Ayarlar"
+          aria-label={t.sidebar.settings}
+          title={t.sidebar.settings}
           onClick={() => setSettingsOpen(true)}
         >
           <Settings size={20} aria-hidden="true" />
         </button>
         <button
           className="icon-btn"
-          aria-label="Çıkış yap"
-          title="Çıkış yap"
+          aria-label={t.sidebar.signOut}
+          title={t.sidebar.signOut}
           disabled={logout.isPending}
           onClick={() => logout.mutate()}
         >
@@ -165,14 +166,14 @@ function ConversationRow({
   const last = conversation.lastMessage;
   const unread = conversation.unreadCount;
 
-  let preview = "Henüz mesaj yok";
+  let preview: string = t.sidebar.noMessages;
   if (isTyping) {
-    preview = "Yazıyor…";
+    preview = t.sidebar.typing;
   } else if (last) {
     const sender = conversation.members.find((m) => m.id === last.senderId);
     const prefix =
       last.senderId === me.id
-        ? "Siz: "
+        ? t.sidebar.youPrefix
         : conversation.type === "group" && sender
           ? `${sender.displayName}: `
           : "";
@@ -196,7 +197,7 @@ function ConversationRow({
         <span className="conv__row">
           <span className="conv__preview truncate">{preview}</span>
           {unread > 0 && (
-            <span className="badge" aria-label={`${unread} okunmamış mesaj`}>
+            <span className="badge" aria-label={t.sidebar.unread(unread)}>
               {unread > 99 ? "99+" : unread}
             </span>
           )}

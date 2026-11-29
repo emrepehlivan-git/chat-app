@@ -1,4 +1,4 @@
-/** Ortama bağlı olmayan güvenlik başlıkları. CSP ve HSTS istek başına src/proxy.ts içinde eklenir. */
+/** Security headers that do not depend on the environment. CSP and HSTS are added per request in src/proxy.ts. */
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },

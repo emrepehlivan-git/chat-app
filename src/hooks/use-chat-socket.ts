@@ -21,10 +21,11 @@ import { notifyMessage } from "@/lib/notifications";
 import { getSocket } from "@/lib/socket-client";
 import type { ChatMessage, ConversationSummary } from "@/lib/types";
 import { useChatStore } from "@/stores/chat-store";
+import { t } from "@/lib/i18n";
 
 const TYPING_EXPIRY_MS = 5000;
 
-/** Socket olaylarını TanStack Query önbelleğine ve Zustand deposuna bağlar. */
+/** Wires socket events into the TanStack Query cache and the Zustand store. */
 export function useChatSocket(myId: string) {
   const client = useQueryClient();
 
@@ -35,7 +36,7 @@ export function useChatSocket(myId: string) {
     let hasConnected = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let retryAttempt = 0;
-    // Çözme eşzamansız; mesajlar geldikleri sırayla işlensin, okunmamış sayacı şaşmasın.
+    // Decryption is async; process messages in arrival order so the unread counter stays right.
     let decryptQueue: Promise<void> = Promise.resolve();
 
     const showNotification = (message: ChatMessage) => {
@@ -43,7 +44,7 @@ export function useChatSocket(myId: string) {
         .getQueryData<ConversationSummary[]>(queryKeys.conversations)
         ?.find((c) => c.id === message.conversationId);
       if (!conversation) return;
-      const sender = conversation.members.find((m) => m.id === message.senderId)?.displayName ?? "Biri";
+      const sender = conversation.members.find((m) => m.id === message.senderId)?.displayName ?? t.notifications.someone;
       const preview = messagePreview(message);
       notifyMessage({
         conversationId: message.conversationId,
@@ -61,7 +62,7 @@ export function useChatSocket(myId: string) {
     const onConnect = () => {
       retryAttempt = 0;
       store.setConnection("connected");
-      // Kopukken kaçırılan mesajları getir. İlk bağlantıda veriler zaten yeni.
+      // Fetch what was missed while disconnected. On the first connection the data is already fresh.
       if (hasConnected) {
         client.invalidateQueries({ queryKey: queryKeys.conversations });
         client.invalidateQueries({ queryKey: ["messages"] });
@@ -70,15 +71,15 @@ export function useChatSocket(myId: string) {
       hasConnected = true;
     };
     const onDisconnect = (reason: string) => {
-      // Sunucu bağlantıyı yalnızca oturum kapanınca keser: çıkış, uzaktan oturum kapatma, şifre değişimi veya
-      // hesap silme. Özel anahtar bu cihazda kalmasın; sonraki girişte yedekten geri gelir.
+      // The server only drops the connection when the session ends: sign-out, remote revocation, password change
+      // or account deletion. The private key must not stay on this device; it returns from the backup on next sign-in.
       if (reason === "io server disconnect") {
         void closeSession(myId).finally(() => window.location.assign("/login"));
         return;
       }
       store.setConnection("disconnected");
     };
-    // Ağ kesildiğinde ping zaman aşımını (~45 sn) beklemeden kullanıcıya göster.
+    // When the network drops, tell the user without waiting for the ping timeout (~45 s).
     const onOffline = () => store.setConnection("disconnected");
     const onOnline = () => {
       if (socket.connected) store.setConnection("connected");
@@ -91,8 +92,8 @@ export function useChatSocket(myId: string) {
         return;
       }
       store.setConnection("disconnected");
-      // Sunucu bağlantıyı middleware'de reddettiyse (rate_limited, server_error) Socket.IO kendiliğinden
-      // yeniden denemez; socket.active false olur. Artan aralıklarla elle yeniden bağlan.
+      // If the server rejected the connection in middleware (rate_limited, server_error), Socket.IO does not
+      // retry by itself; socket.active becomes false. Reconnect manually with increasing delays.
       if (!socket.active) {
         clearTimeout(retryTimer);
         const delay = Math.min(30_000, 1000 * 2 ** retryAttempt) * (0.5 + Math.random() / 2);
@@ -121,13 +122,13 @@ export function useChatSocket(myId: string) {
           }
           if (message.senderId !== myId) showNotification(message);
         } catch {
-          // Anahtarlar alınamadı (ör. ağ hatası); sayfaları yeniden çekmek yeniden çözmeyi de dener.
+          // Keys could not be fetched (e.g. network error); refetching the pages retries decryption too.
           client.invalidateQueries({ queryKey: queryKeys.conversations });
           client.invalidateQueries({ queryKey: queryKeys.messages(wire.conversationId) });
         }
       });
     });
-    // Silme, henüz çözülmekte olan bir mesajı da hedefleyebilir; aynı sırayı beklesin.
+    // A delete may target a message still being decrypted; wait in the same queue.
     socket.on("message:deleted", (payload) => {
       decryptQueue = decryptQueue.then(() => applyMessageDeleted(client, payload));
     });
@@ -148,13 +149,13 @@ export function useChatSocket(myId: string) {
     });
     socket.on("conversation:new", () => {
       client.invalidateQueries({ queryKey: queryKeys.conversations });
-      // Yeni kişiler çevrimiçi listesine girsin.
+      // New contacts should enter the presence list.
       socket.emit("presence:sync");
     });
     socket.on("conversation:updated", ({ conversationId }) => {
       client.invalidateQueries({ queryKey: queryKeys.conversations });
       client.invalidateQueries({ queryKey: queryKeys.memberKeys(conversationId) });
-      // Silinen bir hesabın mesajları da gitmiş olabilir.
+      // A deleted account's messages may be gone as well.
       client.invalidateQueries({ queryKey: queryKeys.messages(conversationId) });
       socket.emit("presence:sync");
     });
@@ -171,7 +172,7 @@ export function useChatSocket(myId: string) {
     socket.on("conversation:read", (payload) => applyRead(client, payload, myId));
     socket.on("user:updated", (user) => applyUserUpdate(client, user));
     socket.on("keys:updated", ({ userId, keyId }) => {
-      // Anahtarımız başka bir cihazda sıfırlandı: bu cihazdaki kimlik artık geçersiz, kilit ekranına dön.
+      // Our key was reset on another device: this device's identity is invalid, go back to the lock screen.
       if (userId === myId) {
         if (getActiveIdentity()?.keyId !== keyId) window.location.reload();
         return;
@@ -186,7 +187,7 @@ export function useChatSocket(myId: string) {
       clearTypingTimer(key);
       store.setTyping(conversationId, userId, isTyping);
       if (isTyping) {
-        // "Yazmayı bıraktı" olayı hiç gelmezse (bağlantı koptu) gösterge takılı kalmasın.
+        // If the "stopped typing" event never arrives (connection lost), the indicator must not get stuck.
         typingTimers.set(
           key,
           setTimeout(() => {

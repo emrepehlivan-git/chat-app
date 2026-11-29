@@ -2,17 +2,17 @@
 
 import { useEffect, useState } from "react";
 
-/** Blob için geçici adres üretir, bileşen kalkınca belleği serbest bırakır. */
+/** Creates a temporary URL for a blob and releases the memory when the blob changes or the component unmounts. */
 export function useObjectUrl(blob: Blob | null) {
-  const [url, setUrl] = useState<string | null>(null);
+  const [entry, setEntry] = useState<{ blob: Blob; url: string } | null>(null);
   useEffect(() => {
-    if (!blob) {
-      setUrl(null);
-      return;
-    }
-    const next = URL.createObjectURL(blob);
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    // An object URL is an external resource: it has to be created and revoked in an effect, so it cannot
+    // be derived during render. The entry is keyed by blob, so a stale URL is never returned.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setEntry({ blob, url });
+    return () => URL.revokeObjectURL(url);
   }, [blob]);
-  return url;
+  return blob && entry?.blob === blob ? entry.url : null;
 }

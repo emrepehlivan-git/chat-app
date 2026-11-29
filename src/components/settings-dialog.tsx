@@ -21,6 +21,7 @@ import { Avatar } from "./avatar";
 import { useMe } from "./chat-shell";
 import { type ConfirmRequest, ConfirmDialog } from "./confirm-dialog";
 import { ModalDialog } from "./modal-dialog";
+import { LOCALE, t } from "@/lib/i18n";
 
 export function SettingsDialog() {
   const open = useChatStore((s) => s.settingsOpen);
@@ -38,9 +39,9 @@ function Settings({ onClose }: { onClose: () => void }) {
     <div className="dialog__form">
       <div className="dialog__head">
         <h2 className="dialog__title" id="settings-title">
-          Ayarlar
+          {t.settings.title}
         </h2>
-        <button type="button" className="icon-btn" aria-label="Pencereyi kapat" onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t.common.close} onClick={onClose}>
           <X size={20} aria-hidden="true" />
         </button>
       </div>
@@ -69,13 +70,15 @@ function Section({ id, title, hint, children }: { id: string; title: string; hin
 
 function NotificationSection() {
   const [settings, setSettings] = useState(loadSettings);
-  const [permission, setPermission] = useState<NotificationPermission | "unsupported">("default");
+  // Rendered only after the dialog opens on the client, so the browser API can be read directly.
+  const [permission, setPermission] = useState<NotificationPermission | "unsupported">(() =>
+    notificationsSupported() ? Notification.permission : "unsupported",
+  );
   const [push, setPush] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setPermission(notificationsSupported() ? Notification.permission : "unsupported");
     void hasPushSubscription().then(setPush).catch(() => setPush(false));
   }, []);
 
@@ -91,7 +94,7 @@ function NotificationSection() {
       const result = await enableNotifications();
       setPush(result.push);
       if (result.error) setMessage(result.error);
-      else if (!result.push) setMessage("Bildirimler bu sekme açıkken gelir. Kapalıyken bildirim için sunucuda push açık olmalı.");
+      else if (!result.push) setMessage(t.settings.notifications.tabOnlyNotice);
     }
     setPermission(notificationsSupported() ? Notification.permission : "unsupported");
     setSettings(loadSettings());
@@ -106,8 +109,8 @@ function NotificationSection() {
 
   if (permission === "unsupported") {
     return (
-      <Section id="settings-notifications" title="Bildirimler">
-        <p className="muted small">Bu tarayıcı bildirimleri desteklemiyor.</p>
+      <Section id="settings-notifications" title={t.settings.notifications.title}>
+        <p className="muted small">{t.settings.notifications.unsupported}</p>
       </Section>
     );
   }
@@ -115,32 +118,32 @@ function NotificationSection() {
   return (
     <Section
       id="settings-notifications"
-      title="Bildirimler"
-      hint="Mesaj önizlemesi bu cihazda çözülür. Uygulama kapalıyken gelen bildirimde içerik görünmez, çünkü sunucu içeriği bilmez."
+      title={t.settings.notifications.title}
+      hint={t.settings.notifications.hint}
     >
       <label className="choice">
         <input type="checkbox" checked={enabled} disabled={busy || permission === "denied"} onChange={toggle} />
         <span>
-          Yeni mesajlarda bildir
-          {enabled && <span className="field__hint" style={{ display: "block" }}>{push ? "Uygulama kapalıyken de bildirim gelir." : "Yalnızca sekme açıkken."}</span>}
+          {t.settings.notifications.enable}
+          {enabled && <span className="field__hint" style={{ display: "block" }}>{push ? t.settings.notifications.pushOn : t.settings.notifications.pushOff}</span>}
         </span>
       </label>
       <label className="choice">
         <input type="checkbox" checked={settings.preview} disabled={!enabled} onChange={togglePreview} />
-        Bildirimde mesaj önizlemesini göster
+        {t.settings.notifications.preview}
       </label>
       {permission === "denied" && (
-        <p className="field__hint field__hint--error">Bildirim izni tarayıcıda engellenmiş. Site ayarlarından açabilirsiniz.</p>
+        <p className="field__hint field__hint--error">{t.settings.notifications.blocked}</p>
       )}
       {message && <p className="field__hint">{message}</p>}
     </Section>
   );
 }
 
-const dateTime = new Intl.DateTimeFormat("tr-TR", { dateStyle: "medium", timeStyle: "short" });
+const dateTime = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" });
 
 function describeAgent(agent: string | null) {
-  if (!agent) return "Bilinmeyen cihaz";
+  if (!agent) return t.settings.sessions.unknownDevice;
   const browser = /Edg\//.test(agent)
     ? "Edge"
     : /Firefox\//.test(agent)
@@ -149,7 +152,7 @@ function describeAgent(agent: string | null) {
         ? "Chrome"
         : /Safari\//.test(agent)
           ? "Safari"
-          : "Tarayıcı";
+          : t.settings.sessions.browserFallback;
   const os = /iPhone|iPad/.test(agent)
     ? "iOS"
     : /Android/.test(agent)
@@ -172,26 +175,26 @@ function SessionsSection({ onConfirm }: { onConfirm: (request: ConfirmRequest) =
 
   const revoke = (session: SessionInfo) =>
     onConfirm({
-      title: "Bu oturum kapatılsın mı?",
-      body: `${describeAgent(session.userAgent)} cihazındaki oturum hemen kapanır ve şifreleme anahtarı o cihazdan silinir.`,
-      action: "Oturumu kapat",
+      title: t.settings.sessions.revokeTitle,
+      body: t.settings.sessions.revokeBody(describeAgent(session.userAgent)),
+      action: t.settings.sessions.revoke,
       danger: true,
       onConfirm: () => api.revokeSession(session.id).then(refresh),
     });
 
   const revokeOthers = () =>
     onConfirm({
-      title: "Diğer tüm oturumlar kapatılsın mı?",
-      body: "Bu cihaz dışındaki tüm cihazlarda oturumunuz kapanır.",
-      action: "Diğer oturumları kapat",
+      title: t.settings.sessions.revokeOthersTitle,
+      body: t.settings.sessions.revokeOthersBody,
+      action: t.settings.sessions.revokeOthers,
       danger: true,
       onConfirm: () => api.revokeOtherSessions().then(refresh),
     });
 
   return (
-    <Section id="settings-sessions" title="Açık oturumlar" hint="Tanımadığınız bir cihaz görürseniz oturumu kapatıp şifrenizi değiştirin.">
-      {sessions.isPending && <p className="muted small">Yükleniyor…</p>}
-      {sessions.isError && <p className="form-error">Oturumlar yüklenemedi.</p>}
+    <Section id="settings-sessions" title={t.settings.sessions.title} hint={t.settings.sessions.hint}>
+      {sessions.isPending && <p className="muted small">{t.settings.sessions.loading}</p>}
+      {sessions.isError && <p className="form-error">{t.settings.sessions.loadFailed}</p>}
       <ul className="member-list">
         {sessions.data?.map((session) => (
           <li className="member-row" key={session.id}>
@@ -199,15 +202,15 @@ function SessionsSection({ onConfirm }: { onConfirm: (request: ConfirmRequest) =
             <span className="person__text">
               <span className="truncate" style={{ display: "block" }}>
                 {describeAgent(session.userAgent)}
-                {session.current && <span className="role-badge">Bu cihaz</span>}
+                {session.current && <span className="role-badge">{t.settings.sessions.thisDevice}</span>}
               </span>
               <span className="muted small">
-                {session.ipAddress ? `${session.ipAddress} · ` : ""}Son etkinlik {dateTime.format(new Date(session.updatedAt))}
+                {session.ipAddress ? `${session.ipAddress} · ` : ""}{t.settings.sessions.lastActive(dateTime.format(new Date(session.updatedAt)))}
               </span>
             </span>
             {!session.current && (
               <button type="button" className="btn btn--secondary btn--sm" onClick={() => revoke(session)}>
-                Kapat
+                {t.settings.sessions.close}
               </button>
             )}
           </li>
@@ -215,7 +218,7 @@ function SessionsSection({ onConfirm }: { onConfirm: (request: ConfirmRequest) =
       </ul>
       {others.length > 1 && (
         <button type="button" className="btn btn--secondary btn--sm" onClick={revokeOthers}>
-          Diğer tüm oturumları kapat
+          {t.settings.sessions.revokeAll}
         </button>
       )}
     </Section>
@@ -227,9 +230,9 @@ function BlockedSection({ onConfirm }: { onConfirm: (request: ConfirmRequest) =>
   const blocks = useQuery({ queryKey: queryKeys.blocks, queryFn: api.blocks });
 
   return (
-    <Section id="settings-blocked" title="Engellenen kişiler">
-      {blocks.isPending && <p className="muted small">Yükleniyor…</p>}
-      {blocks.data?.length === 0 && <p className="muted small">Kimseyi engellemediniz.</p>}
+    <Section id="settings-blocked" title={t.settings.blocked.title}>
+      {blocks.isPending && <p className="muted small">{t.settings.blocked.loading}</p>}
+      {blocks.data?.length === 0 && <p className="muted small">{t.settings.blocked.empty}</p>}
       <ul className="member-list">
         {blocks.data?.map((user) => (
           <li className="member-row" key={user.id}>
@@ -245,14 +248,14 @@ function BlockedSection({ onConfirm }: { onConfirm: (request: ConfirmRequest) =>
               className="btn btn--secondary btn--sm"
               onClick={() =>
                 onConfirm({
-                  title: `${user.displayName} kişisinin engeli kaldırılsın mı?`,
-                  body: "Birbirinize yeniden mesaj gönderebilir ve çevrimiçi durumunuzu görebilirsiniz.",
-                  action: "Engeli kaldır",
+                  title: t.thread.unblockTitle(user.displayName),
+                  body: t.thread.unblockBody,
+                  action: t.thread.unblock,
                   onConfirm: () => api.unblock(user.id).then(() => client.invalidateQueries({ queryKey: queryKeys.blocks })),
                 })
               }
             >
-              Engeli kaldır
+              {t.thread.unblock}
             </button>
           </li>
         ))}
@@ -281,22 +284,22 @@ function DeleteAccountSection() {
     event.preventDefault();
     if (ready) remove.mutate();
   };
-  const error = remove.error instanceof ApiError ? remove.error.message : remove.error ? "Hesap silinemedi." : null;
+  const error = remove.error instanceof ApiError ? remove.error.message : remove.error ? t.settings.account.deleteFailed : null;
 
   return (
     <Section
       id="settings-delete"
-      title="Hesabı sil"
-      hint="Hesabınız, gönderdiğiniz tüm mesajlar ve dosyalar kalıcı olarak silinir. Bu işlem geri alınamaz."
+      title={t.settings.account.title}
+      hint={t.settings.account.hint}
     >
       {!open ? (
         <button type="button" className="btn btn--danger btn--sm" onClick={() => setOpen(true)}>
-          Hesabımı sil
+          {t.settings.account.deleteMine}
         </button>
       ) : (
         <form className="settings__danger" onSubmit={onSubmit}>
           <label className="field">
-            <span className="field__label">Şifreniz</span>
+            <span className="field__label">{t.settings.account.password}</span>
             <input
               className="input"
               type="password"
@@ -308,7 +311,7 @@ function DeleteAccountSection() {
           </label>
           <label className="field">
             <span className="field__label">
-              Onaylamak için kullanıcı adınızı yazın: <strong>{me.username}</strong>
+              {t.settings.account.confirmUsername}<strong>{me.username}</strong>
             </span>
             <input
               className="input"
@@ -325,10 +328,10 @@ function DeleteAccountSection() {
           )}
           <div className="group__add-actions">
             <button type="button" className="btn btn--secondary" onClick={() => setOpen(false)} disabled={remove.isPending}>
-              Vazgeç
+              {t.common.cancel}
             </button>
             <button className="btn btn--danger" disabled={!ready}>
-              Hesabı kalıcı olarak sil
+              {t.settings.account.deleteForever}
             </button>
           </div>
         </form>

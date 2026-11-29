@@ -1,4 +1,5 @@
 import { api } from "@/lib/api-client";
+import { t } from "@/lib/i18n";
 import type {
   ChatMessage,
   ConversationSummary,
@@ -13,10 +14,10 @@ import { decodeContent, encodeContent } from "./content";
 import { decryptMessage, encryptMessage, type Identity, isValidBundle, safetyNumber } from "./crypto";
 import { deleteIdentity, type KeyPin, loadPins, savePin } from "./store";
 
-/** Tarayıcıdaki şifreleme oturumu: açık kimlik, kişi anahtarları ve anahtar güven kararları. */
+/** In-browser encryption session: the unlocked identity, contacts' keys and key trust decisions. */
 
 let identity: Identity | null = null;
-// Sunucudan gelen ve kimliği doğrulanan anahtarlar. Düz metin önbelleklenmez; o yalnızca Query belleğindedir.
+// Keys fetched from the server with verified ids. Plaintext is never cached here; it lives only in Query memory.
 const directory = new Map<string, KeyBundle[]>();
 
 export const setActiveIdentity = (next: Identity) => {
@@ -26,11 +27,11 @@ export const setActiveIdentity = (next: Identity) => {
 export const getActiveIdentity = () => identity;
 
 function requireIdentity() {
-  if (!identity) throw new Error("Şifreleme anahtarı açık değil.");
+  if (!identity) throw new Error("Encryption key is not unlocked.");
   return identity;
 }
 
-/** Çıkışta çağrılır; sonraki girişte kimlik hesap şifresiyle sunucudaki yedekten geri gelir. */
+/** Called on sign-out; on the next sign-in the identity is restored from the server backup with the account password. */
 export async function closeSession(userId: string) {
   identity = null;
   directory.clear();
@@ -42,7 +43,7 @@ export const forgetKeys = (userId: string) => directory.delete(userId);
 async function fetchKeys(userIds: string[]) {
   if (userIds.length === 0) return;
   const bundles = await api.keys(userIds);
-  // Anahtar kimliği tutmayan kayıt sunucunun hatası veya sahteciliğidir; yok sayılır.
+  // A record whose key id does not match is a server error or a forgery; ignore it.
   const valid = await Promise.all(bundles.map(isValidBundle));
   const accepted = bundles.filter((_, index) => valid[index]);
   for (const id of userIds) {
@@ -54,8 +55,8 @@ async function fetchKeys(userIds: string[]) {
 }
 
 /**
- * Kişilerin anahtarlarını hazırlar. Yeni anahtar otomatik kabul edilir, mesajlaşma durmaz; ama daha önce
- * başka anahtarı görülmüş kişi için sohbette bildirim çıkar ve doğrulama sıfırlanır.
+ * Prepares contacts' keys. A new key is accepted automatically and messaging does not stop, but for
+ * someone whose different key was seen before, a notice appears in the chat and verification resets.
  */
 async function resolveUsers(userIds: string[], force: boolean) {
   const me = requireIdentity();
@@ -87,7 +88,7 @@ async function decryptBatch(wires: WireMessage[]): Promise<ChatMessage[]> {
   );
   const senders = [...new Set(encrypted.map((wire) => wire.senderId))].filter((id) => id !== me.userId);
 
-  // Önbellekte olmayan bir anahtarla imzalanmış mesaj, gönderenin yeni anahtarı demektir.
+  // A message signed with a key we do not have means the sender has a new key.
   const hasKey = (wire: WireMessage & { envelope: MessageEnvelope }) =>
     directory.get(wire.senderId)?.some((bundle) => bundle.keyId === wire.envelope.senderKeyId);
   const stale = new Set(
@@ -172,9 +173,9 @@ export async function fetchMessages(
 
 export type MemberKeyState = {
   userId: string;
-  /** missing: henüz şifrelemeyi açmadı, yani hesabına uygulama güncellendikten sonra girmedi. */
+  /** missing: has not enabled encryption yet, i.e. has not signed in since the app was updated. */
   status: "ok" | "verified" | "missing";
-  /** Anahtar değişti; sohbette bildirim gösterilir. */
+  /** The key changed; a notice is shown in the chat. */
   keyChanged?: boolean;
   bundle?: KeyBundle;
   safetyNumber?: string;
@@ -211,9 +212,9 @@ export async function encryptForConversation(
 ) {
   const me = requireIdentity();
   const states = await loadMemberKeys(memberIds, force);
-  // Anahtarı olmayan kişiye şifrelenemez; düz metne de geri düşülmez.
+  // Cannot encrypt for someone without a key, and never falls back to plain text.
   if (states.some((s) => s.status === "missing")) {
-    throw new KeysBlockedError("Bir üye henüz şifrelemeyi etkinleştirmedi.");
+    throw new KeysBlockedError(t.e2e.memberMissingKey);
   }
   const recipients = [
     me,

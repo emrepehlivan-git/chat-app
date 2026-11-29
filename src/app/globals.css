@@ -1,6 +1,6 @@
-/* Çam ve yulaf: orta tonlu çam yeşili zeminde yulaf rengi bir kâğıt.
-   Bileşenler yalnızca tokenları kullanır; .sidebar gibi bölgeler aynı tokenları kendi tonuyla yeniden tanımlar.
-   Zemin tonları #2f5d52 / #ebe6d9, vurgu yalnızca kadife çiçeği #f4b942. */
+/* Pine and oat: oat-coloured paper on a mid-tone pine green background.
+   Components only use tokens; regions such as .sidebar redefine the same tokens in their own tone.
+   Base tones #2f5d52 / #ebe6d9; the only accent is marigold #f4b942. */
 :root,
 .conv[aria-current="page"] {
   --bg: #ebe6d9;
@@ -17,7 +17,7 @@
   --dot-ring: #ebe6d9;
 }
 
-/* Çam zemin üstündeki bölgeler */
+/* Regions on the pine background */
 .sidebar,
 .auth__aside {
   --bg: #2f5d52;
@@ -118,7 +118,7 @@ a {
   color: var(--muted);
 }
 
-/* Butonlar */
+/* Buttons */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -220,7 +220,7 @@ a {
   transition-duration: var(--m-press);
 }
 
-/* Form alanları */
+/* Form fields */
 .field {
   display: grid;
   gap: var(--s-2);
@@ -285,7 +285,7 @@ a {
   font-size: var(--t-small);
 }
 
-/* Giriş ekranı: uygulamayla aynı düzen, solda çam, sağda kâğıt */
+/* Sign-in screen: same layout as the app, pine on the left, paper on the right */
 .auth {
   display: grid;
   grid-template-columns: minmax(0, 6fr) minmax(0, 7fr);
@@ -401,7 +401,7 @@ a {
   font-size: var(--t-small);
 }
 
-/* Uygulama iskeleti */
+/* App shell */
 .app {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
@@ -427,7 +427,7 @@ a {
 .sidebar__list {
   flex: 1;
   min-height: 0;
-  /* Sağ boşluk yok: seçili satır kâğıda kadar uzanır. */
+  /* No right padding: the selected row reaches the paper. */
   padding: var(--s-4) 0 var(--s-5) var(--s-3);
   overflow-y: auto;
   scrollbar-width: none;
@@ -514,7 +514,7 @@ a {
   font-size: var(--t-label);
 }
 
-/* Sohbet satırı */
+/* Conversation row */
 .conv {
   position: relative;
   display: flex;
@@ -527,7 +527,7 @@ a {
   transition: background-color var(--m-out) var(--m-ease);
 }
 
-/* Seçili sohbet kâğıda sekme gibi bağlanır; iki uçtaki ters köşeler geçişi yumuşatır. */
+/* The selected conversation joins the paper like a tab; inverted corners at both ends soften the transition. */
 .conv[aria-current="page"] {
   z-index: 1;
   margin-right: 0;
@@ -613,7 +613,7 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
-/* Avatar: her isme sabit bir ton */
+/* Avatar: a fixed tone per name */
 .avatar {
   position: relative;
   display: inline-flex;
@@ -659,7 +659,7 @@ a {
   background: var(--online);
 }
 
-/* Konuşma */
+/* Conversation */
 .pane {
   display: flex;
   flex-direction: column;
@@ -761,7 +761,7 @@ mark.mark--active {
   position: relative;
   display: flex;
   flex: 1;
-  flex-direction: column-reverse; /* Yeni mesajda altta kalır, eski sayfa eklenince konum kaymaz. */
+  flex-direction: column-reverse; /* Stays at the bottom on new messages; adding an older page does not shift the view. */
   min-height: 0;
   overflow-y: auto;
   overflow-anchor: none;
@@ -822,7 +822,7 @@ mark.mark--active {
   font-weight: 600;
 }
 
-/* Balonlar: gönderen tarafındaki köşeler ardışık mesajlarda birbirine yaklaşır. */
+/* Bubbles: corners on the sender's side tighten across consecutive messages. */
 .bubble {
   max-width: min(72%, 620px);
   padding: 10px 14px;
@@ -964,7 +964,7 @@ mark.mark--active {
   outline: none;
 }
 
-/* Yeni sohbet penceresi */
+/* New chat dialog */
 .dialog {
   width: min(480px, calc(100vw - var(--s-5)));
   max-height: min(640px, calc(100dvh - var(--s-5)));
@@ -1040,7 +1040,7 @@ mark.mark--active {
   align-content: start;
   gap: var(--s-4);
   min-height: 0;
-  /* Odak halkası kesilmesin diye taşma alanı kenarlardan geniş tutulur. */
+  /* Overflow area is wider than the edges so focus rings are not clipped. */
   margin: 0 calc(var(--s-1) * -1);
   padding: var(--s-1);
   overflow-y: auto;
@@ -1142,7 +1142,7 @@ mark.mark--active {
   min-width: 0;
 }
 
-/* Telefon ve küçük tablet: tek panel */
+/* Phone and small tablet: single pane */
 @media (max-width: 767px) {
   .app {
     grid-template-columns: minmax(0, 1fr);
@@ -1153,7 +1153,7 @@ mark.mark--active {
     display: none;
   }
 
-  /* Tek panelde kâğıt ekranın tamamını kaplar. */
+  /* In single-pane mode the paper covers the whole screen. */
   .pane {
     margin: 0;
     border-radius: 0;
@@ -1233,7 +1233,7 @@ mark.mark--active {
   }
 }
 
-/* Uçtan uca şifreleme */
+/* End-to-end encryption */
 .gate {
   display: grid;
   min-height: 100dvh;
@@ -1354,7 +1354,7 @@ mark.mark--active {
   word-spacing: 4px;
 }
 
-/* Mesaj eylemleri */
+/* Message actions */
 .msg__row {
   display: flex;
   gap: var(--s-1);
@@ -1387,7 +1387,7 @@ mark.mark--active {
     background-color var(--m-out) var(--m-ease);
 }
 
-/* Dokunmatik ekranda üzerine gelme yoktur; düğme her zaman görünür kalır. */
+/* Touch screens have no hover; the button always stays visible. */
 @media (hover: hover) and (pointer: fine) {
   .msg__more {
     opacity: 0;
@@ -1459,10 +1459,10 @@ mark.mark--active {
   font-style: italic;
 }
 
-/* Ekler */
+/* Attachments */
 .attachments {
   display: grid;
-  /* Sütun içeriğe göre büyümesin; dar ekranda görsel balonun içinde küçülsün. */
+  /* The column must not grow with its content; on narrow screens the image shrinks inside the bubble. */
   grid-template-columns: minmax(0, 1fr);
   gap: var(--s-1);
   min-width: 0;
@@ -1651,7 +1651,7 @@ button.attachment-image__state {
   color: var(--danger);
 }
 
-/* Tehlikeli işlemler */
+/* Destructive actions */
 .btn--danger {
   background: var(--danger);
   color: var(--surface);
@@ -1663,7 +1663,7 @@ button.attachment-image__state {
   }
 }
 
-/* Başlık: grupta dokununca bilgi açılır */
+/* Header: tapping it in a group opens the details */
 .pane__heading {
   flex: 1;
   min-width: 0;
@@ -1687,7 +1687,7 @@ button.attachment-image__state {
   }
 }
 
-/* Yanıt ve düzenleme çubuğu */
+/* Reply and edit bar */
 .composer__context {
   display: flex;
   flex-basis: 100%;
@@ -1713,7 +1713,7 @@ button.attachment-image__state {
   font-weight: 600;
 }
 
-/* Balon içindeki yanıt alıntısı */
+/* Reply quote inside a bubble */
 .bubble__reply {
   display: flex;
   flex-direction: column;
@@ -1755,7 +1755,7 @@ button.bubble__reply {
   transition: box-shadow var(--m-out) var(--m-ease);
 }
 
-/* Tepkiler */
+/* Reactions */
 .menu__reactions {
   display: flex;
   gap: 2px;
@@ -1823,7 +1823,7 @@ button.bubble__reply {
   font-variant-numeric: tabular-nums;
 }
 
-/* Form seçimleri */
+/* Form choices */
 .choice-list {
   display: flex;
   flex-direction: column;
@@ -1863,7 +1863,7 @@ button.bubble__reply {
   font: inherit;
 }
 
-/* Grup bilgisi */
+/* Group details */
 .group__name {
   display: flex;
   gap: var(--s-2);
@@ -1948,7 +1948,7 @@ button.bubble__reply {
   vertical-align: middle;
 }
 
-/* Ayarlar */
+/* Settings */
 .settings {
   display: flex;
   flex-direction: column;

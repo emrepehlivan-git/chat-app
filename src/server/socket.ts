@@ -1,6 +1,7 @@
 import type { Server as HttpServer } from "node:http";
 import { Server } from "socket.io";
 import { auth, toPublicUser } from "@/lib/better-auth";
+import { t } from "@/lib/i18n";
 import { logger } from "@/lib/logger";
 import { hitLimit } from "@/lib/rate-limit";
 import type { PublicUser, SendAck } from "@/lib/types";
@@ -41,7 +42,7 @@ import { notifyOffline } from "./push";
 const log = logger.child("socket");
 
 function isSameOrigin(origin: string | undefined, host: string | undefined, forwardedHost: unknown) {
-  // Tarayıcı dışı istemciler Origin göndermez; onları da oturum çerezi doğrular.
+  // Non-browser clients send no Origin; the session cookie still authenticates them.
   if (!origin) return true;
   try {
     const originHost = new URL(origin).host;
@@ -51,13 +52,13 @@ function isSameOrigin(origin: string | undefined, host: string | undefined, forw
   }
 }
 
-/** Birebir sohbette mesajlaşmayı engelleyen durumlar. Gruplarda engel yalnızca eklemeyi durdurur. */
+/** Reasons a direct conversation cannot be messaged. In groups a block only prevents adding. */
 async function directSendBlocker(conversationId: string, senderId: string, memberIds: string[]) {
   const info = await getConversationInfo(conversationId);
   if (info?.type !== "direct") return null;
   const others = memberIds.filter((id) => id !== senderId);
-  if (others.length === 0) return "Bu hesap silinmiş. Mesaj gönderilemez.";
-  if ((await blockedAmong(senderId, others)).size > 0) return "Bu kişiyle mesajlaşamazsınız.";
+  if (others.length === 0) return t.errors.message.accountDeleted;
+  if ((await blockedAmong(senderId, others)).size > 0) return t.errors.message.blocked;
   return null;
 }
 
@@ -68,8 +69,8 @@ async function pushNewMessage(conversationId: string, sender: PublicUser, member
   await notifyOffline(
     recipients,
     info.type === "group"
-      ? { title: info.name ?? "Grup", body: `${sender.displayName}: Yeni mesaj`, conversationId }
-      : { title: sender.displayName, body: "Yeni mesaj", conversationId },
+      ? { title: info.name ?? t.push.groupFallbackTitle, body: t.push.groupBody(sender.displayName), conversationId }
+      : { title: sender.displayName, body: t.push.newMessage, conversationId },
   );
 }
 
@@ -78,7 +79,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
     path: "/socket.io",
     serveClient: false,
     maxHttpBufferSize: SOCKET_MAX_BYTES,
-    // Next'in geliştirme HMR bağlantısı da aynı sunucudan geçer; ona dokunulmasın.
+    // Next's dev HMR connection goes through the same server; leave it alone.
     destroyUpgrade: false,
     allowRequest: (req, callback) => {
       callback(null, isSameOrigin(req.headers.origin, req.headers.host, req.headers["x-forwarded-host"]));
@@ -89,7 +90,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
     const ip = resolveClientIp(socket.request);
     if (hitLimit(`socket-connect:${ip}`, 60, 60_000)) return next(new Error("rate_limited"));
     try {
-      // Socket yanıtı çerez yazamaz; süre uzatmayı REST isteklerine bırak ki çerez ile kayıt ayrışmasın.
+      // A socket response cannot set cookies; leave session renewal to REST requests so cookie and row stay in sync.
       const session = await auth.api.getSession({
         headers: new Headers({ cookie: socket.handshake.headers.cookie ?? "" }),
         query: { disableRefresh: true },
@@ -99,7 +100,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       socket.data.sessionId = session.session.id;
       next();
     } catch (error) {
-      log.error("Socket kimlik doğrulaması başarısız", { err: error, ip });
+      log.error("Socket authentication failed", { err: error, ip });
       next(new Error("server_error"));
     }
   });
@@ -116,17 +117,17 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
     const sendSnapshot = () =>
       presenceSnapshot(user.id)
         .then((ids) => socket.emit("presence:snapshot", ids))
-        .catch((error) => log.error("Çevrimiçi listesi gönderilemedi", { err: error, userId: user.id }));
+        .catch((error) => log.error("Failed to send presence snapshot", { err: error, userId: user.id }));
 
     const cameOnline = connect(user.id);
     void sendSnapshot();
     if (cameOnline) {
-      announcePresence(user.id, true).catch((error) => log.error("Çevrimiçi bilgisi yayılamadı", { err: error }));
+      announcePresence(user.id, true).catch((error) => log.error("Failed to broadcast online status", { err: error }));
     }
 
     socket.on("disconnect", () => {
       if (disconnect(user.id)) {
-        announcePresence(user.id, false).catch((error) => log.error("Çevrimdışı bilgisi yayılamadı", { err: error }));
+        announcePresence(user.id, false).catch((error) => log.error("Failed to broadcast offline status", { err: error }));
       }
     });
 
@@ -135,8 +136,8 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       void sendSnapshot();
     });
 
-    // Veritabanı sorguları yarışırsa kimlikler gönderim sırasını izlemez ve mesajlar karışır;
-    // bu yüzden bir bağlantının mesajları tek tek işlenir.
+    // If database queries race, ids stop following send order and messages get shuffled;
+    // so each connection's messages are processed one at a time.
     let sendQueue: Promise<void> = Promise.resolve();
     socket.on("message:send", (payload, ack) => {
       if (typeof ack !== "function") return;
@@ -146,39 +147,39 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
     const handleSend = async (payload: unknown, ack: (result: SendAck) => void) => {
       try {
         const parsed = sendMessageSchema.safeParse(payload);
-        if (!parsed.success) return ack({ ok: false, error: "Mesaj geçersiz." });
+        if (!parsed.success) return ack({ ok: false, error: t.errors.message.invalid });
         if (hitLimit(`send:${user.id}`, 30, 10_000)) {
-          return ack({ ok: false, error: "Çok hızlı gönderiyorsunuz. Biraz bekleyin." });
+          return ack({ ok: false, error: t.errors.message.sendTooFast });
         }
 
         const { conversationId, clientId, envelope, attachmentIds } = parsed.data;
         const members = await getMemberKeys(conversationId);
         const memberIds = members.map((m) => m.userId);
-        if (!memberIds.includes(user.id)) return ack({ ok: false, error: "Bu sohbete erişiminiz yok." });
+        if (!memberIds.includes(user.id)) return ack({ ok: false, error: t.errors.noAccess });
 
         const blocker = await directSendBlocker(conversationId, user.id, memberIds);
         if (blocker) return ack({ ok: false, code: "blocked", error: blocker });
 
         if (!recipientsCurrent(envelope, members, user.id)) {
-          return ack({ ok: false, code: "stale_keys", error: "Sohbetteki şifreleme anahtarları değişti.", memberIds });
+          return ack({ ok: false, code: "stale_keys", error: t.errors.message.staleKeys, memberIds });
         }
 
         const result = await saveMessage({ conversationId, clientId, envelope, attachmentIds, senderId: user.id });
-        if (!result) return ack({ ok: false, error: "Mesaj kaydedilemedi." });
+        if (!result) return ack({ ok: false, error: t.errors.message.saveFailed });
 
         ack({ ok: true, message: result.message });
         if (result.created) {
           io.to(memberIds.map(userRoom)).emit("message:new", result.message);
           pushNewMessage(conversationId, user, memberIds).catch((error) =>
-            log.error("Bildirim hazırlanamadı", { err: error, conversationId }),
+            log.error("Failed to prepare push notification", { err: error, conversationId }),
           );
         }
       } catch (error) {
         if (error instanceof AttachmentLinkError) {
-          return ack({ ok: false, error: "Ek dosyalar bulunamadı. Tekrar deneyin." });
+          return ack({ ok: false, error: t.errors.message.attachmentsMissing });
         }
-        log.error("Mesaj gönderilemedi", { err: error, userId: user.id });
-        ack({ ok: false, error: "Mesaj gönderilemedi." });
+        log.error("Failed to send message", { err: error, userId: user.id });
+        ack({ ok: false, error: t.errors.message.sendFailed });
       }
     };
 
@@ -186,28 +187,28 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       if (typeof ack !== "function") return;
       try {
         const parsed = editMessageSchema.safeParse(payload);
-        if (!parsed.success) return ack({ ok: false, error: "İstek geçersiz." });
+        if (!parsed.success) return ack({ ok: false, error: t.errors.invalidRequest });
         if (hitLimit(`edit:${user.id}`, 20, 10_000)) {
-          return ack({ ok: false, error: "Çok hızlı işlem yapıyorsunuz. Biraz bekleyin." });
+          return ack({ ok: false, error: t.errors.tooFastWait });
         }
         const { messageId, envelope } = parsed.data;
 
-        // Önce erişim denetlenir, sonra anahtarlar; başkasının sohbeti hakkında ipucu verilmesin.
+        // Check access before keys, so nothing leaks about someone else's conversation.
         const meta = await getMessageMeta(messageId);
         if (!meta || !(await isMember(meta.conversationId, user.id))) {
-          return ack({ ok: false, error: "Mesaj bulunamadı." });
+          return ack({ ok: false, error: t.errors.messageNotFound });
         }
         const blocker = await directSendBlocker(meta.conversationId, user.id, await getMemberIds(meta.conversationId));
         if (blocker) return ack({ ok: false, code: "blocked", error: blocker });
-        // Düzenleme yalnızca mesajı görebilenlere şifrelenir; sonradan katılan üye eski mesajı okuyamasın.
+        // Edits are encrypted only for those who can see the message; a later joiner must not read it.
         const audience = await getMessageAudience(meta.conversationId, messageId);
         const audienceIds = audience.map((m) => m.userId);
-        if (!audienceIds.includes(user.id)) return ack({ ok: false, error: "Mesaj bulunamadı." });
+        if (!audienceIds.includes(user.id)) return ack({ ok: false, error: t.errors.messageNotFound });
         if (!recipientsCurrent(envelope, audience, user.id)) {
           return ack({
             ok: false,
             code: "stale_keys",
-            error: "Sohbetteki şifreleme anahtarları değişti.",
+            error: t.errors.message.staleKeys,
             memberIds: audienceIds,
           });
         }
@@ -215,18 +216,18 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         const result = await editMessage(messageId, user.id, envelope);
         if (!result.ok) {
           const errors = {
-            not_found: "Mesaj bulunamadı.",
-            forbidden: "Yalnızca kendi mesajlarınızı düzenleyebilirsiniz.",
-            expired: "Bu mesajı düzenleme süresi doldu.",
-            deleted: "Bu mesaj düzenlenemez.",
+            not_found: t.errors.messageNotFound,
+            forbidden: t.errors.message.editForbidden,
+            expired: t.errors.message.editExpired,
+            deleted: t.errors.message.notEditable,
           };
           return ack({ ok: false, error: errors[result.reason] });
         }
         ack({ ok: true, message: result.message });
         io.to(audienceIds.map(userRoom)).emit("message:edited", result.message);
       } catch (error) {
-        log.error("Mesaj düzenlenemedi", { err: error, userId: user.id });
-        ack({ ok: false, error: "Mesaj düzenlenemedi." });
+        log.error("Failed to edit message", { err: error, userId: user.id });
+        ack({ ok: false, error: t.errors.message.editFailed });
       }
     });
 
@@ -234,19 +235,19 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       if (typeof ack !== "function") return;
       try {
         const parsed = reactSchema.safeParse(payload);
-        if (!parsed.success) return ack({ ok: false, error: "İstek geçersiz." });
+        if (!parsed.success) return ack({ ok: false, error: t.errors.invalidRequest });
         if (hitLimit(`react:${user.id}`, 30, 10_000)) {
-          return ack({ ok: false, error: "Çok hızlı işlem yapıyorsunuz. Biraz bekleyin." });
+          return ack({ ok: false, error: t.errors.tooFastWait });
         }
         const { messageId, emoji } = parsed.data;
         const conversationId = await setReaction(messageId, user.id, emoji);
-        if (!conversationId) return ack({ ok: false, error: "Mesaj bulunamadı." });
+        if (!conversationId) return ack({ ok: false, error: t.errors.messageNotFound });
         ack({ ok: true });
         const audience = await getMessageAudience(conversationId, messageId);
         io.to(audience.map((m) => userRoom(m.userId))).emit("message:reaction", { conversationId, messageId, userId: user.id, emoji });
       } catch (error) {
-        log.error("Tepki kaydedilemedi", { err: error, userId: user.id });
-        ack({ ok: false, error: "Tepki kaydedilemedi." });
+        log.error("Failed to save reaction", { err: error, userId: user.id });
+        ack({ ok: false, error: t.errors.message.reactionFailed });
       }
     });
 
@@ -254,15 +255,15 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       if (typeof ack !== "function") return;
       try {
         const parsed = deleteMessageSchema.safeParse(payload);
-        if (!parsed.success) return ack({ ok: false, error: "İstek geçersiz." });
+        if (!parsed.success) return ack({ ok: false, error: t.errors.invalidRequest });
         if (hitLimit(`delete:${user.id}`, 30, 10_000)) {
-          return ack({ ok: false, error: "Çok hızlı siliyorsunuz. Biraz bekleyin." });
+          return ack({ ok: false, error: t.errors.message.deleteTooFast });
         }
         const { messageId, scope } = parsed.data;
 
         if (scope === "me") {
           const conversationId = await hideMessage(messageId, user.id);
-          if (!conversationId) return ack({ ok: false, error: "Mesaj bulunamadı." });
+          if (!conversationId) return ack({ ok: false, error: t.errors.messageNotFound });
           ack({ ok: true });
           io.to(userRoom(user.id)).emit("message:hidden", { conversationId, messageId });
           return;
@@ -271,9 +272,9 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         const result = await deleteMessageForEveryone(messageId, user.id);
         if (!result.ok) {
           const errors = {
-            not_found: "Mesaj bulunamadı.",
-            forbidden: "Yalnızca kendi mesajlarınızı herkesten silebilirsiniz.",
-            expired: "Bu mesajı herkesten silme süresi doldu.",
+            not_found: t.errors.messageNotFound,
+            forbidden: t.errors.message.deleteForbidden,
+            expired: t.errors.message.deleteExpired,
           };
           return ack({ ok: false, error: errors[result.reason] });
         }
@@ -286,8 +287,8 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         });
         await removeAttachmentFiles(result.attachmentIds);
       } catch (error) {
-        log.error("Mesaj silinemedi", { err: error, userId: user.id });
-        ack({ ok: false, error: "Mesaj silinemedi." });
+        log.error("Failed to delete message", { err: error, userId: user.id });
+        ack({ ok: false, error: t.errors.message.deleteFailed });
       }
     });
 
@@ -295,19 +296,19 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
       if (typeof ack !== "function") return;
       try {
         const parsed = clearConversationSchema.safeParse(payload);
-        if (!parsed.success) return ack({ ok: false, error: "İstek geçersiz." });
+        if (!parsed.success) return ack({ ok: false, error: t.errors.invalidRequest });
         if (hitLimit(`clear:${user.id}`, 10, 10_000)) {
-          return ack({ ok: false, error: "Çok hızlı işlem yapıyorsunuz. Biraz bekleyin." });
+          return ack({ ok: false, error: t.errors.tooFastWait });
         }
         const { conversationId, hidden } = parsed.data;
         if (!(await clearConversation(conversationId, user.id, hidden))) {
-          return ack({ ok: false, error: "Sohbet bulunamadı." });
+          return ack({ ok: false, error: t.errors.conversationNotFound });
         }
         ack({ ok: true });
         io.to(userRoom(user.id)).emit("conversation:cleared", { conversationId, hidden });
       } catch (error) {
-        log.error("Sohbet temizlenemedi", { err: error, userId: user.id });
-        ack({ ok: false, error: "Sohbet silinemedi." });
+        log.error("Failed to clear conversation", { err: error, userId: user.id });
+        ack({ ok: false, error: t.errors.conversation.clearFailed });
       }
     });
 
@@ -319,12 +320,12 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
         const memberIds = await getMemberIds(conversationId);
         if (!memberIds.includes(user.id)) return;
         const others = memberIds.filter((id) => id !== user.id);
-        // Engellenen kişi, engelleyenin yazdığını görmesin (ve tersi).
+        // A blocked user must not see the blocker typing (and vice versa).
         const blocked = await blockedAmong(user.id, others);
         const audience = others.filter((id) => !blocked.has(id)).map(userRoom);
         if (audience.length > 0) io.to(audience).emit("typing", { conversationId, userId: user.id, isTyping });
       } catch (error) {
-        log.error("Yazıyor bilgisi iletilemedi", { err: error });
+        log.error("Failed to relay typing status", { err: error });
       }
     });
 
@@ -343,7 +344,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
           messageId: lastRead,
         });
       } catch (error) {
-        log.error("Okundu bilgisi kaydedilemedi", { err: error });
+        log.error("Failed to save read receipt", { err: error });
       }
     });
   });

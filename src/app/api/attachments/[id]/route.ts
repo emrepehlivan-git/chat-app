@@ -5,17 +5,18 @@ import { z } from "zod";
 import { db } from "@/db";
 import { attachments, conversationMembers } from "@/db/schema";
 import { getCurrentUser, jsonError, unauthorized } from "@/lib/auth";
+import { t } from "@/lib/i18n";
 import { attachmentPath } from "@/server/attachment-store";
 
-/** Yalnızca şifreli baytları verir; çözme tarayıcıda, mesajın içindeki anahtarla yapılır. */
+/** Serves encrypted bytes only; decryption happens in the browser with the key inside the message. */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const me = await getCurrentUser();
   if (!me) return unauthorized();
 
   const id = z.uuid().safeParse((await context.params).id);
-  if (!id.success) return jsonError("İstek geçersiz.", 400);
+  if (!id.success) return jsonError(t.errors.invalidRequest, 400);
 
-  // Gönderilmemiş eki yalnızca yükleyen görür.
+  // An unsent attachment is visible to its uploader only.
   const [row] = await db
     .select({ sizeBytes: attachments.sizeBytes })
     .from(attachments)
@@ -25,7 +26,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     )
     .where(and(eq(attachments.id, id.data), or(isNotNull(attachments.messageId), eq(attachments.uploaderId, me.id))))
     .limit(1);
-  if (!row) return jsonError("Dosya bulunamadı.", 404);
+  if (!row) return jsonError(t.errors.fileNotFound, 404);
 
   const stream = createReadStream(attachmentPath(id.data));
   try {
@@ -34,7 +35,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       stream.once("error", reject);
     });
   } catch {
-    return jsonError("Dosya bulunamadı.", 404);
+    return jsonError(t.errors.fileNotFound, 404);
   }
 
   return new Response(Readable.toWeb(stream) as ReadableStream, {
@@ -43,7 +44,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       "Content-Length": String(row.sizeBytes),
       "Content-Disposition": "attachment",
       "X-Content-Type-Options": "nosniff",
-      // İçerik değişmez ve şifrelidir; önbellek aynı dosyanın yeniden indirilmesini önler.
+      // Content never changes and is encrypted; caching avoids downloading the same file again.
       "Cache-Control": "private, max-age=604800, immutable",
     },
   });

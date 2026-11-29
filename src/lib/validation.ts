@@ -1,29 +1,30 @@
 import { z } from "zod";
+import { t } from "./i18n";
 
 export const MESSAGE_MAX_LENGTH = 4000;
 
-/** Sohbet içi arama istemcide çalışır; en fazla bu kadar mesaj çözülüp taranır. */
+/** In-conversation search runs in the browser; at most this many messages are decrypted and scanned. */
 export const SEARCH_SCAN_LIMIT = 2000;
 
 export const MESSAGE_PAGE_MAX = 200;
 
 export const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 export const ATTACHMENTS_PER_MESSAGE = 10;
-/** AES-GCM her dosyaya 16 baytlık doğrulama etiketi ekler. */
+/** AES-GCM appends a 16-byte authentication tag to every file. */
 export const ATTACHMENT_TAG_BYTES = 16;
 export const ATTACHMENT_NAME_MAX = 200;
 export const FORWARD_TARGET_MAX = 5;
 export const DELETE_FOR_EVERYONE_WINDOW_MS = 48 * 60 * 60 * 1000;
 export const SOCKET_MAX_BYTES = 128 * 1024;
-/** Mesaj gönderildikten sonra bu süre içinde düzenlenebilir. */
+/** A message can be edited for this long after it was sent. */
 export const EDIT_WINDOW_MS = 15 * 60 * 1000;
 export const REPLY_PREVIEW_MAX = 200;
 export const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as const;
 export const REPORT_EVIDENCE_MAX = 10;
 
-/** Kurucu dahil bir grubun en fazla üye sayısı. */
+/** Maximum members of a group, including the creator. */
 export const GROUP_MEMBER_MAX = 100;
-// İçerik JSON'dur: 4000 karakterlik metnin en kötü kaçışlı hâli ve 10 ekin bilgileri base64 ile buraya sığar.
+// Content is JSON: the worst-case escaped form of 4000 characters plus 10 attachments' details, base64, fits here.
 export const CIPHERTEXT_MAX = 48_000;
 
 const base64 = (max: number) =>
@@ -45,18 +46,18 @@ export const usernameSchema = z
   .string()
   .trim()
   .toLowerCase()
-  .regex(/^[a-z0-9_]{3,24}$/, "Kullanıcı adı e-posta adresi olamaz. 3-24 karakter olmalı ve yalnızca İngilizce harf, rakam ve _ içermeli.");
+  .regex(/^[a-z0-9_]{3,24}$/, t.validation.username);
 
 export const passwordSchema = z
   .string()
-  .min(8, "Şifre en az 8 karakter olmalı.")
-  .max(128, "Şifre en fazla 128 karakter olabilir.");
+  .min(8, t.validation.passwordMin)
+  .max(128, t.validation.passwordMax);
 
 export const displayNameSchema = z
   .string()
   .trim()
-  .min(1, "Adınızı yazın.")
-  .max(48, "Ad en fazla 48 karakter olabilir.");
+  .min(1, t.validation.displayNameRequired)
+  .max(48, t.validation.displayNameMax);
 
 export const credentialsSchema = z.object({
   username: usernameSchema,
@@ -73,15 +74,15 @@ export const updateProfileSchema = z
     username: usernameSchema,
     currentPassword: z.string().max(128).optional(),
     newPassword: passwordSchema.optional(),
-    /** Şifre değişirken anahtar yedeği de yeni şifreyle yeniden şifrelenmiş olarak gelir. */
+    /** When the password changes, the key backup arrives re-encrypted with the new password. */
     keyBackup: z.object({ keyId: keyIdSchema, backup: keyBackupSchema }).optional(),
   })
   .superRefine(({ currentPassword, newPassword }, ctx) => {
     if (!newPassword) return;
     if (!currentPassword) {
-      ctx.addIssue({ code: "custom", path: ["currentPassword"], message: "Mevcut şifrenizi yazın." });
+      ctx.addIssue({ code: "custom", path: ["currentPassword"], message: t.validation.currentPasswordRequired });
     } else if (currentPassword === newPassword) {
-      ctx.addIssue({ code: "custom", path: ["newPassword"], message: "Yeni şifre mevcut şifreden farklı olmalı." });
+      ctx.addIssue({ code: "custom", path: ["newPassword"], message: t.validation.newPasswordSame });
     }
   });
 
@@ -94,21 +95,21 @@ export const createConversationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("direct"), userId: z.uuid() }),
   z.object({
     type: z.literal("group"),
-    name: z.string().trim().min(1, "Grup adını yazın.").max(64, "Grup adı en fazla 64 karakter olabilir."),
-    memberIds: z.array(z.uuid()).min(2, "Grup için en az iki kişi seçin.").max(GROUP_MEMBER_MAX - 1),
+    name: z.string().trim().min(1, t.validation.groupNameRequired).max(64, t.validation.groupNameMax),
+    memberIds: z.array(z.uuid()).min(2, t.validation.groupMembersMin).max(GROUP_MEMBER_MAX - 1),
   }),
 ]);
 
 export const groupNameSchema = z
   .string()
   .trim()
-  .min(1, "Grup adını yazın.")
-  .max(64, "Grup adı en fazla 64 karakter olabilir.");
+  .min(1, t.validation.groupNameRequired)
+  .max(64, t.validation.groupNameMax);
 
 export const renameGroupSchema = z.object({ name: groupNameSchema });
 
 export const addMembersSchema = z.object({
-  userIds: z.array(z.uuid()).min(1, "En az bir kişi seçin.").max(GROUP_MEMBER_MAX - 1),
+  userIds: z.array(z.uuid()).min(1, t.validation.pickAtLeastOne).max(GROUP_MEMBER_MAX - 1),
 });
 
 export const memberRoleSchema = z.object({ role: z.enum(["admin", "member"]) });
@@ -118,7 +119,7 @@ export const reportSchema = z.object({
   conversationId: z.uuid().optional(),
   reason: z.enum(["spam", "harassment", "inappropriate", "impersonation", "other"]),
   note: z.string().trim().max(1000).optional(),
-  /** Şikâyet eden kendi cihazında çözdüğü son mesajları isteğe bağlı olarak ekler. */
+  /** Optionally, the reporter attaches recent messages they decrypted on their own device. */
   evidence: z
     .array(
       z.object({
@@ -136,7 +137,7 @@ export const reportSchema = z.object({
 export const deleteAccountSchema = z.object({ password: z.string().min(1).max(128) });
 
 export const pushSubscriptionSchema = z.object({
-  endpoint: z.url().max(2000).refine((url) => url.startsWith("https://"), "Geçersiz adres."),
+  endpoint: z.url().max(2000).refine((url) => url.startsWith("https://"), t.validation.invalidUrl),
   keys: z.object({ p256dh: base64Url(200), auth: base64Url(100) }),
 });
 
@@ -193,7 +194,7 @@ const attachmentSchema = z.object({
   height: z.number().int().positive().max(100_000).optional(),
 });
 
-/** Şifresi çözülen içerik gönderenden gelir, bu yüzden güvenilmez ve ekranda kullanılmadan denetlenir. */
+/** Decrypted content comes from the sender, so it is untrusted and validated before being displayed. */
 export const messageContentSchema = z
   .object({
     text: z.string().max(MESSAGE_MAX_LENGTH),
@@ -215,9 +216,9 @@ export const publishKeySchema = z.object({
   encryptionKey: publicKeySchema,
   signingKey: publicKeySchema,
   backup: keyBackupSchema,
-  /** Yedek bu şifreyle açılacak; yanlış yazılmış bir şifre hesabı kilitlemesin diye sunucu doğrular. */
+  /** The backup will be opened with this password; the server verifies it so a typo cannot lock the account. */
   password: z.string().min(1).max(128),
-  /** Araya başka bir cihazın yayımladığı anahtar girerse üzerine yazılmasın. */
+  /** Do not overwrite a key another device published in the meantime. */
   expectedCurrentKeyId: keyIdSchema.nullable(),
 });
 

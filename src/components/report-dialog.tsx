@@ -8,14 +8,9 @@ import { queryKeys } from "@/lib/chat-cache";
 import type { ChatMessage, PublicUser, ReportReason } from "@/lib/types";
 import { REPORT_EVIDENCE_MAX } from "@/lib/validation";
 import { ModalDialog } from "./modal-dialog";
+import { t } from "@/lib/i18n";
 
-const REASONS: { value: ReportReason; label: string }[] = [
-  { value: "spam", label: "Spam veya istenmeyen mesaj" },
-  { value: "harassment", label: "Taciz veya zorbalık" },
-  { value: "inappropriate", label: "Uygunsuz içerik" },
-  { value: "impersonation", label: "Başkası gibi davranıyor" },
-  { value: "other", label: "Diğer" },
-];
+const REASONS: ReportReason[] = ["spam", "harassment", "inappropriate", "impersonation", "other"];
 
 export type ReportTarget = { user: Pick<PublicUser, "id" | "displayName">; conversationId?: string };
 
@@ -25,7 +20,7 @@ export function ReportDialog({
   onClose,
 }: {
   target: ReportTarget | null;
-  /** Bu cihazda çözülmüş mesajlar; kanıt yalnızca şikâyet edilenin gönderdiklerinden seçilir. */
+  /** Messages decrypted on this device; evidence is picked only from those sent by the reported user. */
   messages: ChatMessage[];
   onClose: () => void;
 }) {
@@ -74,13 +69,13 @@ function ReportForm({ target, messages, onClose }: { target: ReportTarget; messa
     return (
       <div className="dialog__form">
         <h2 className="dialog__title" id="report-title">
-          Şikâyetiniz alındı
+          {t.report.doneTitle}
         </h2>
         <p className="muted small">
-          {block ? `${target.user.displayName} engellendi. ` : ""}Bildiriminiz incelenecek.
+          {block ? t.report.doneBlocked(target.user.displayName) : ""}{t.report.doneBody}
         </p>
         <button type="button" className="btn btn--primary btn--block" onClick={onClose}>
-          Tamam
+          {t.common.ok}
         </button>
       </div>
     );
@@ -90,31 +85,31 @@ function ReportForm({ target, messages, onClose }: { target: ReportTarget; messa
     <form className="dialog__form" onSubmit={onSubmit}>
       <div className="dialog__head">
         <h2 className="dialog__title" id="report-title">
-          {target.user.displayName} kişisini şikâyet et
+          {t.report.title(target.user.displayName)}
         </h2>
-        <button type="button" className="icon-btn" aria-label="Pencereyi kapat" onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label={t.common.close} onClick={onClose}>
           <X size={20} aria-hidden="true" />
         </button>
       </div>
 
       <fieldset className="choice-list">
-        <legend className="field__label">Neden?</legend>
-        {REASONS.map((item) => (
-          <label className="choice" key={item.value}>
+        <legend className="field__label">{t.report.reason}</legend>
+        {REASONS.map((value) => (
+          <label className="choice" key={value}>
             <input
               type="radio"
               name="reason"
-              value={item.value}
-              checked={reason === item.value}
-              onChange={() => setReason(item.value)}
+              value={value}
+              checked={reason === value}
+              onChange={() => setReason(value)}
             />
-            {item.label}
+            {t.report.reasons[value]}
           </label>
         ))}
       </fieldset>
 
       <label className="field">
-        <span className="field__label">Açıklama (isteğe bağlı)</span>
+        <span className="field__label">{t.report.note}</span>
         <textarea className="input input--area" rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
 
@@ -126,18 +121,18 @@ function ReportForm({ target, messages, onClose }: { target: ReportTarget; messa
           onChange={(e) => setIncludeMessages(e.target.checked)}
         />
         <span>
-          Son {evidence.length > 0 ? evidence.length : ""} mesajını ekle
+          {t.report.includeMessages(evidence.length)}
           <span className="field__hint" style={{ display: "block" }}>
             {evidence.length > 0
-              ? "Mesajlar şifreli olduğu için sunucu bunları göremez. İşaretlerseniz bu cihazda çözülüp şikâyete eklenir."
-              : "Eklenebilecek mesaj yok."}
+              ? t.report.includeHint
+              : t.report.noEvidence}
           </span>
         </span>
       </label>
 
       <label className="choice">
         <input type="checkbox" checked={block} onChange={(e) => setBlock(e.target.checked)} />
-        Ayrıca engelle
+        {t.report.alsoBlock}
       </label>
 
       {send.error && (
@@ -146,7 +141,7 @@ function ReportForm({ target, messages, onClose }: { target: ReportTarget; messa
         </p>
       )}
       <button className="btn btn--danger btn--block" disabled={send.isPending}>
-        Şikâyet et
+        {t.report.submit}
       </button>
     </form>
   );

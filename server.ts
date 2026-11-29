@@ -13,16 +13,16 @@ const hostname = process.env.HOST ?? "0.0.0.0";
 const log = logger.child("server");
 const httpLog = logger.child("http");
 
-// Statik dosyalar ve HMR günlüğü boğmasın.
+// Keep static assets and HMR out of the request log.
 const QUIET_PATHS = /^\/(_next\/|favicon|icon|sw\.js|api\/health)/;
 
 async function main() {
   await migrate(db, { migrationsFolder: "./drizzle" });
-  log.info("Migration'lar uygulandı");
+  log.info("Migrations applied");
 
-  // Yüklenip hiç gönderilmeyen dosyalar diskte birikmesin.
+  // Uploads that were never sent must not pile up on disk.
   const sweep = () =>
-    purgeOrphanAttachments().catch((error) => log.error("Sahipsiz ekler temizlenemedi", { err: error }));
+    purgeOrphanAttachments().catch((error) => log.error("Failed to purge orphaned attachments", { err: error }));
   void sweep();
   setInterval(sweep, 60 * 60 * 1000).unref();
 
@@ -43,13 +43,13 @@ async function main() {
         ms: Math.round(performance.now() - started),
         ip,
       };
-      if (res.statusCode >= 500) httpLog.error("İstek", fields);
-      else if (res.statusCode >= 400 && res.statusCode !== 401 && res.statusCode !== 404) httpLog.warn("İstek", fields);
-      else httpLog.info("İstek", fields);
+      if (res.statusCode >= 500) httpLog.error("Request", fields);
+      else if (res.statusCode >= 400 && res.statusCode !== 401 && res.statusCode !== 404) httpLog.warn("Request", fields);
+      else httpLog.info("Request", fields);
     });
 
     handle(req, res).catch((error) => {
-      log.error("İstek işlenemedi", { err: error, path: req.url });
+      log.error("Request handling failed", { err: error, path: req.url });
       res.statusCode = 500;
       res.end("Internal Server Error");
     });
@@ -58,15 +58,15 @@ async function main() {
   const io = createSocketServer(httpServer);
 
   httpServer.listen(port, hostname, () => {
-    log.info(`Sunucu hazır: http://localhost:${port}`, { mode: dev ? "development" : "production" });
+    log.info(`Server ready: http://localhost:${port}`, { mode: dev ? "development" : "production" });
   });
 
   let closing = false;
   const shutdown = (signal: string) => {
     if (closing) return;
     closing = true;
-    log.info("Kapatılıyor", { signal });
-    // io.close() HTTP sunucusunu da kapatır.
+    log.info("Shutting down", { signal });
+    // io.close() also closes the HTTP server.
     io.close(async () => {
       await pool.end();
       process.exit(0);
@@ -75,14 +75,14 @@ async function main() {
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
-  process.on("unhandledRejection", (reason) => log.error("Yakalanmamış promise hatası", { err: reason }));
+  process.on("unhandledRejection", (reason) => log.error("Unhandled promise rejection", { err: reason }));
   process.on("uncaughtException", (error) => {
-    log.error("Yakalanmamış hata", { err: error });
+    log.error("Uncaught exception", { err: error });
     process.exit(1);
   });
 }
 
 main().catch((error) => {
-  log.error("Sunucu başlatılamadı", { err: error });
+  log.error("Server failed to start", { err: error });
   process.exit(1);
 });

@@ -4,13 +4,14 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { sessions } from "@/db/schema";
 import { jsonError, unauthorized } from "@/lib/auth";
+import { t } from "@/lib/i18n";
 import { auth } from "@/lib/better-auth";
 import { logger } from "@/lib/logger";
 import { hitLimit } from "@/lib/rate-limit";
 import type { SessionInfo } from "@/lib/types";
 import { getIO, sessionRoom } from "@/server/io";
 
-/** Açık oturumlar. Better Auth'un /list-sessions ucunun aksine oturum belirteçleri tarayıcıya verilmez. */
+/** Open sessions. Unlike Better Auth's /list-sessions, session tokens are never sent to the browser. */
 export async function GET() {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) return unauthorized();
@@ -38,11 +39,11 @@ export async function GET() {
   return NextResponse.json({ sessions: list });
 }
 
-/** Bu oturum dışındaki tüm oturumları kapatır. */
+/** Revokes every session except this one. */
 export async function DELETE() {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) return unauthorized();
-  if (hitLimit(`sessions:${session.user.id}`, 20, 60_000)) return jsonError("Çok hızlı işlem yapıyorsunuz.", 429);
+  if (hitLimit(`sessions:${session.user.id}`, 20, 60_000)) return jsonError(t.errors.tooFast, 429);
 
   const revoked = await db
     .delete(sessions)
@@ -50,6 +51,6 @@ export async function DELETE() {
     .returning({ id: sessions.id });
   const io = getIO();
   for (const { id } of revoked) io?.in(sessionRoom(id)).disconnectSockets(true);
-  logger.info("Diğer oturumlar kapatıldı", { userId: session.user.id, count: revoked.length });
+  logger.info("Other sessions revoked", { userId: session.user.id, count: revoked.length });
   return NextResponse.json({ revoked: revoked.length });
 }

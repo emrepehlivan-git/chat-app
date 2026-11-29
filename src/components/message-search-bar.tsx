@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import type { useMessageSearch } from "@/hooks/use-message-search";
 import { SEARCH_SCAN_LIMIT } from "@/lib/validation";
+import { t } from "@/lib/i18n";
 
 export function MessageSearchBar({
   search,
@@ -13,10 +14,10 @@ export function MessageSearchBar({
   onClose,
 }: {
   search: ReturnType<typeof useMessageSearch>;
-  /** Eski mesajlar hâlâ indirilip çözülüyor. */
+  /** Older messages are still being downloaded and decrypted. */
   scanning: boolean;
   scanFailed: boolean;
-  /** SEARCH_SCAN_LIMIT'e ulaşıldı, daha eski mesajlar taranmadı. */
+  /** SEARCH_SCAN_LIMIT reached; older messages were not scanned. */
   truncated: boolean;
   onClose: () => void;
 }) {
@@ -26,10 +27,10 @@ export function MessageSearchBar({
   if (term) {
     const incomplete = scanning || scanFailed || truncated;
     if (matches.length > 0) status = `${position + 1} / ${matches.length}${incomplete ? "+" : ""}`;
-    else if (scanFailed) status = "Arama başarısız";
-    else if (scanning) status = "Aranıyor…";
-    else if (truncated) status = `Son ${SEARCH_SCAN_LIMIT} mesajda sonuç yok`;
-    else status = "Sonuç yok";
+    else if (scanFailed) status = t.messageSearch.failed;
+    else if (scanning) status = t.messageSearch.searching;
+    else if (truncated) status = t.messageSearch.noResultsInLast(SEARCH_SCAN_LIMIT);
+    else status = t.messageSearch.noResults;
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -50,8 +51,8 @@ export function MessageSearchBar({
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={onKeyDown}
-        placeholder="Bu sohbette ara"
-        aria-label="Bu sohbette ara"
+        placeholder={t.messageSearch.placeholder}
+        aria-label={t.messageSearch.placeholder}
         maxLength={100}
         autoFocus
       />
@@ -60,8 +61,8 @@ export function MessageSearchBar({
       </span>
       <button
         className="icon-btn"
-        aria-label="Önceki sonuç (daha eski)"
-        title="Daha eski"
+        aria-label={t.messageSearch.previous}
+        title={t.messageSearch.previousShort}
         disabled={matches.length === 0}
         onClick={() => step(1)}
       >
@@ -69,14 +70,14 @@ export function MessageSearchBar({
       </button>
       <button
         className="icon-btn"
-        aria-label="Sonraki sonuç (daha yeni)"
-        title="Daha yeni"
+        aria-label={t.messageSearch.next}
+        title={t.messageSearch.nextShort}
         disabled={matches.length === 0}
         onClick={() => step(-1)}
       >
         <ChevronDown size={20} aria-hidden="true" />
       </button>
-      <button className="icon-btn" aria-label="Aramayı kapat" title="Kapat" onClick={onClose}>
+      <button className="icon-btn" aria-label={t.messageSearch.close} title={t.messageSearch.closeShort} onClick={onClose}>
         <X size={20} aria-hidden="true" />
       </button>
     </div>

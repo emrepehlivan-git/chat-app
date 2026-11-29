@@ -1,12 +1,13 @@
 import { ApiError, api } from "@/lib/api-client";
+import { t } from "@/lib/i18n";
 import { createIdentity, type Identity, resealBackup, restoreIdentity } from "./crypto";
 import { loadIdentity, saveIdentity } from "./store";
 
 export class WrongPasswordError extends Error {}
 
 /**
- * Bu cihazda kullanıcının kimliğini hazırlar: cihazda varsa onu kullanır, yoksa yedeği hesap şifresiyle açar,
- * hiç yoksa yenisini oluşturur. Eski kurtarma anahtarlı (v1) yedek şifreyle açılamayacağı için yenilenir.
+ * Prepares the user's identity on this device: uses the local one if present, otherwise opens the backup
+ * with the account password, otherwise creates a new one. A legacy (v1, recovery-key) backup cannot be opened with the password, so it is replaced.
  */
 export async function ensureIdentity(password: string): Promise<Identity> {
   for (let attempt = 0; ; attempt++) {
@@ -32,7 +33,7 @@ export async function ensureIdentity(password: string): Promise<Identity> {
       });
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) throw new WrongPasswordError();
-      // Başka bir cihaz aynı anda anahtar yayımladı: onunkini kullan.
+      // Another device published a key at the same time: use theirs.
       if (error instanceof ApiError && error.status === 409 && attempt === 0) continue;
       throw error;
     }
@@ -41,11 +42,11 @@ export async function ensureIdentity(password: string): Promise<Identity> {
   }
 }
 
-/** Şifre değiştirilirken yedeği yeni şifreyle yeniden şifreler. Anahtar yoksa veya eski biçimdeyse yapacak iş yoktur. */
+/** Re-encrypts the backup with the new password during a password change. Nothing to do without a key or with a legacy format. */
 export async function resealForNewPassword(currentPassword: string, newPassword: string) {
   const { key } = await api.myKey();
   if (key?.backup?.v !== 2) return undefined;
   const backup = await resealBackup(key, key.backup, currentPassword, newPassword);
-  if (!backup) throw new ApiError("Mevcut şifre hatalı.", 400, "currentPassword");
+  if (!backup) throw new ApiError(t.errors.wrongCurrentPassword, 400, "currentPassword");
   return { keyId: key.keyId, backup };
 }

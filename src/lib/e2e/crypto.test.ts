@@ -19,7 +19,7 @@ const clientId = "22222222-2222-4222-8222-222222222222";
 const ALICE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const BOB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const EVE = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-const PASSWORD = "parola12345";
+const PASSWORD = "password12345";
 const context = { conversationId, senderId: ALICE, clientId };
 
 const setup = async () => ({
@@ -28,92 +28,92 @@ const setup = async () => ({
   eve: (await createIdentity(EVE, PASSWORD)).identity,
 });
 
-test("gönderen ve alıcı mesajı çözer; Türkçe ve emoji korunur", async () => {
+test("sender and recipient decrypt the message; non-ASCII text and emoji survive", async () => {
   const { alice, bob } = await setup();
-  const text = "Işık çığ öğün 🔐";
+  const text = "naïve café — 日本語 🔐";
   const envelope = await encryptMessage(text, context, alice, [alice, bob]);
   assert.equal(await decryptMessage(envelope, context, bob, alice.signingKey), text);
   assert.equal(await decryptMessage(envelope, context, alice, alice.signingKey), text);
-  assert.ok(!JSON.stringify(envelope).includes("Işık"));
+  assert.ok(!JSON.stringify(envelope).includes("café"));
 });
 
-test("alıcı olmayan kişi çözemez", async () => {
+test("a non-recipient cannot decrypt", async () => {
   const { alice, bob, eve } = await setup();
-  const envelope = await encryptMessage("gizli", context, alice, [alice, bob]);
+  const envelope = await encryptMessage("secret", context, alice, [alice, bob]);
   await assert.rejects(decryptMessage(envelope, context, eve, alice.signingKey));
 });
 
-test("alıcı girdisini kendi üzerine kopyalayan kişi de çözemez", async () => {
+test("copying a recipient entry onto yourself does not help either", async () => {
   const { alice, bob, eve } = await setup();
-  const envelope = await encryptMessage("gizli", context, alice, [alice, bob]);
+  const envelope = await encryptMessage("secret", context, alice, [alice, bob]);
   const entry = { ...envelope.recipients[1], userId: EVE, keyId: eve.keyId };
   const forged = { ...envelope, recipients: [...envelope.recipients, entry] };
   await assert.rejects(decryptMessage(forged, context, eve, alice.signingKey));
 });
 
-test("değiştirilen şifreli metin veya alıcı listesi reddedilir", async () => {
+test("tampered ciphertext or recipient list is rejected", async () => {
   const { alice, bob } = await setup();
-  const envelope = await encryptMessage("gizli", context, alice, [alice, bob]);
+  const envelope = await encryptMessage("secret", context, alice, [alice, bob]);
   const bytes = Buffer.from(envelope.ciphertext, "base64");
   bytes[0] ^= 1;
   await assert.rejects(
     decryptMessage({ ...envelope, ciphertext: bytes.toString("base64") }, context, bob, alice.signingKey),
-    /İmza/,
+    /Invalid signature/,
   );
   await assert.rejects(
     decryptMessage({ ...envelope, recipients: envelope.recipients.slice(1) }, context, bob, alice.signingKey),
-    /İmza/,
+    /Invalid signature/,
   );
 });
 
-test("mesaj başka sohbete, gönderene veya clientId'ye taşınamaz", async () => {
+test("a message cannot be moved to another conversation, sender or clientId", async () => {
   const { alice, bob } = await setup();
-  const envelope = await encryptMessage("gizli", context, alice, [alice, bob]);
+  const envelope = await encryptMessage("secret", context, alice, [alice, bob]);
   for (const moved of [
     { ...context, conversationId: "33333333-3333-4333-8333-333333333333" },
     { ...context, senderId: BOB },
     { ...context, clientId: "44444444-4444-4444-8444-444444444444" },
   ]) {
-    await assert.rejects(decryptMessage(envelope, moved, bob, alice.signingKey), /İmza/);
+    await assert.rejects(decryptMessage(envelope, moved, bob, alice.signingKey), /Invalid signature/);
   }
 });
 
-test("başkasının imzasıyla sahte mesaj reddedilir", async () => {
+test("a forged message signed by someone else is rejected", async () => {
   const { alice, bob, eve } = await setup();
-  // Eve, alıcıların açık anahtarını bilir ve geçerli bir zarf üretir, ama Alice adına imzalayamaz.
-  const forged = await encryptMessage("sahte", context, eve, [alice, bob]);
-  await assert.rejects(decryptMessage(forged, context, bob, alice.signingKey), /İmza/);
+  // Eve knows the recipients' public keys and builds a valid envelope, but cannot sign as Alice.
+  const forged = await encryptMessage("forged", context, eve, [alice, bob]);
+  await assert.rejects(decryptMessage(forged, context, bob, alice.signingKey), /Invalid signature/);
 });
 
-test("hesap şifresi kimliği geri getirir, yanlış şifre getirmez", async () => {
+test("the account password restores the identity, a wrong one does not", async () => {
   const { identity, backup } = await createIdentity(ALICE, PASSWORD);
   const restored = await restoreIdentity(identity, backup, PASSWORD);
   assert.ok(restored);
   const { identity: bob } = await createIdentity(BOB, PASSWORD);
-  const envelope = await encryptMessage("merhaba", context, bob, [identity]);
-  assert.equal(await decryptMessage(envelope, context, restored, bob.signingKey), "merhaba");
+  const envelope = await encryptMessage("hello", context, bob, [identity]);
+  assert.equal(await decryptMessage(envelope, context, restored, bob.signingKey), "hello");
 
-  assert.equal(await restoreIdentity(identity, backup, "yanlis-parola"), null);
-  // Sunucu başka bir kimliğin yedeğini verip kendi anahtarını yayımlayamaz.
+  assert.equal(await restoreIdentity(identity, backup, "wrong-password"), null);
+  // The server cannot hand over another identity's backup while publishing its own key.
   const other = await createIdentity(ALICE, PASSWORD);
   assert.equal(await restoreIdentity(other.identity, backup, PASSWORD), null);
 });
 
-test("şifre değişince yedek yalnızca yeni şifreyle açılır", async () => {
+test("after a password change the backup opens only with the new password", async () => {
   const { identity, backup } = await createIdentity(ALICE, PASSWORD);
-  assert.equal(await resealBackup(identity, backup, "yanlis-parola", "yeni-parola1"), null);
-  const resealed = await resealBackup(identity, backup, PASSWORD, "yeni-parola1");
+  assert.equal(await resealBackup(identity, backup, "wrong-password", "new-password1"), null);
+  const resealed = await resealBackup(identity, backup, PASSWORD, "new-password1");
   assert.ok(resealed);
-  assert.ok(await restoreIdentity(identity, resealed, "yeni-parola1"));
+  assert.ok(await restoreIdentity(identity, resealed, "new-password1"));
   assert.equal(await restoreIdentity(identity, resealed, PASSWORD), null);
 });
 
-test("eski kurtarma anahtarlı yedek şifreyle açılmaz", async () => {
+test("a legacy recovery-key backup does not open with the password", async () => {
   const { identity, backup } = await createIdentity(ALICE, PASSWORD);
   assert.equal(await restoreIdentity(identity, { ...backup, v: 1 }, PASSWORD), null);
 });
 
-test("özel anahtarlar dışarı aktarılamaz", async () => {
+test("private keys cannot be exported", async () => {
   const { identity, backup } = await createIdentity(ALICE, PASSWORD);
   assert.equal(identity.encryptionPrivate.extractable, false);
   assert.equal(identity.signingPrivate.extractable, false);
@@ -122,7 +122,7 @@ test("özel anahtarlar dışarı aktarılamaz", async () => {
   assert.equal(restored?.signingPrivate.extractable, false);
 });
 
-test("anahtar kimliği sahte anahtarı yakalar", async () => {
+test("the key id catches a forged key", async () => {
   const { alice, bob } = await setup();
   assert.equal(await isValidBundle(alice), true);
   assert.equal(await isValidBundle({ ...alice, encryptionKey: bob.encryptionKey }), false);
@@ -130,7 +130,7 @@ test("anahtar kimliği sahte anahtarı yakalar", async () => {
   assert.equal(await isValidBundle({ ...alice, encryptionKey: "AAAA" }), false);
 });
 
-test("güvenlik numarası iki tarafta aynı, anahtar değişince farklı", async () => {
+test("the safety number matches on both sides and changes with the key", async () => {
   const { alice, bob, eve } = await setup();
   const number = await safetyNumber(alice, bob);
   assert.match(number, /^(\d{5} ){11}\d{5}$/);
@@ -138,7 +138,7 @@ test("güvenlik numarası iki tarafta aynı, anahtar değişince farklı", async
   assert.notEqual(number, await safetyNumber(alice, { userId: BOB, keyId: eve.keyId }));
 });
 
-test("en büyük grup ve en uzun mesaj socket sınırına sığar", async () => {
+test("the largest group and the longest message fit within the socket limit", async () => {
   const { alice } = await setup();
   const members = await Promise.all(
     Array.from({ length: 101 }, (_, i) =>
@@ -162,45 +162,45 @@ test("en büyük grup ve en uzun mesaj socket sınırına sığar", async () => 
   });
   const envelope = await encryptMessage(plaintext, context, alice, members);
   const size = Buffer.byteLength(JSON.stringify(envelope));
-  assert.ok(size < SOCKET_MAX_BYTES, `zarf ${size} bayt`);
+  assert.ok(size < SOCKET_MAX_BYTES, `envelope is ${size} bytes`);
   assert.ok(envelope.ciphertext.length <= CIPHERTEXT_MAX);
   assert.ok(envelope.recipients[0].wrappedKey.length <= 100);
   assert.ok(envelope.signature.length <= 200);
 });
 
-test("eski v1 mesajlar düz metin olarak çözülmeye devam eder", async () => {
+test("legacy v1 messages still decrypt as plain text", async () => {
   const { alice, bob } = await setup();
-  const envelope = await encryptMessage('{"text":"json gibi"}', context, alice, [alice, bob], 1);
+  const envelope = await encryptMessage('{"text":"looks like json"}', context, alice, [alice, bob], 1);
   assert.equal(envelope.v, 1);
   const plaintext = await decryptMessage(envelope, context, bob, alice.signingKey);
   assert.deepEqual(decodeContent(envelope.v, plaintext), {
-    text: '{"text":"json gibi"}',
+    text: '{"text":"looks like json"}',
     forwarded: false,
     attachments: [],
   });
 });
 
-test("sunucu v2 mesajı v1 gibi gösteremez", async () => {
+test("the server cannot present a v2 message as v1", async () => {
   const { alice, bob } = await setup();
   const envelope = await encryptMessage("{}", context, alice, [alice, bob]);
   assert.equal(envelope.v, 2);
-  await assert.rejects(decryptMessage({ ...envelope, v: 1 }, context, bob, alice.signingKey), /İmza/);
+  await assert.rejects(decryptMessage({ ...envelope, v: 1 }, context, bob, alice.signingKey), /Invalid signature/);
 });
 
-test("içerik gönderenden gelir ve denetlenir", () => {
+test("content comes from the sender and is validated", () => {
   const valid = { text: "", forwarded: true, attachments: [] };
-  assert.throws(() => decodeContent(2, JSON.stringify(valid)), "boş mesaj");
-  assert.throws(() => decodeContent(2, "düz metin"));
+  assert.throws(() => decodeContent(2, JSON.stringify(valid)), "empty message");
+  assert.throws(() => decodeContent(2, "plain text"));
   assert.throws(() =>
     decodeContent(2, JSON.stringify({ ...valid, attachments: [{ id: "../../etc/passwd", key: "x", iv: "x" }] })),
   );
-  assert.deepEqual(decodeContent(2, JSON.stringify({ ...valid, text: "selam" })), { ...valid, text: "selam" });
+  assert.deepEqual(decodeContent(2, JSON.stringify({ ...valid, text: "hi" })), { ...valid, text: "hi" });
 });
 
-test("ek dosya şifrelenir, yalnızca anahtarıyla ve bozulmamışsa açılır", async () => {
-  const original = new TextEncoder().encode("gizli dosya içeriği").buffer as ArrayBuffer;
+test("an attachment is encrypted and opens only with its key and when untampered", async () => {
+  const original = new TextEncoder().encode("secret file contents").buffer as ArrayBuffer;
   const { ciphertext, key, iv } = await encryptAttachment(original);
-  assert.ok(!Buffer.from(ciphertext).toString("latin1").includes("gizli"));
+  assert.ok(!Buffer.from(ciphertext).toString("latin1").includes("secret"));
   assert.deepEqual(Buffer.from(await decryptAttachment(ciphertext, key, iv)), Buffer.from(original));
 
   const other = await encryptAttachment(original);

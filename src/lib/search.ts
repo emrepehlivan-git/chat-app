@@ -1,21 +1,20 @@
 import { conversationTitle } from "./format";
+import { t } from "./i18n";
 import type { ConversationSummary } from "./types";
 
 /**
- * Türkçe karakter ve büyük/küçük harf duyarsız arama: "isik" hem "Işık" hem "IŞIK" ile eşleşir.
- * Mesajlar şifreli olduğu için arama yalnızca istemcide çalışır.
+ * Accent- and case-insensitive search using the locale's folding table, so a query typed without
+ * diacritics still matches. Messages are encrypted, so search only ever runs in the client.
  */
-const FOLD_FROM = "İIıŞşĞğÇçÖöÜü";
-const FOLD_TO = "iiissggccoouu";
-
+const { from: FOLD_FROM, to: FOLD_TO } = t.searchFold;
 const FOLD_MAP = new Map([...FOLD_FROM].map((char, i) => [char, FOLD_TO[i]]));
+const FOLD_PATTERN = new RegExp(`[${FOLD_FROM}]`, "g");
 
-export const foldText = (text: string) =>
-  text.replace(/[İIıŞşĞğÇçÖöÜü]/g, (char) => FOLD_MAP.get(char) ?? char).toLowerCase();
+export const foldText = (text: string) => text.replace(FOLD_PATTERN, (char) => FOLD_MAP.get(char) ?? char).toLowerCase();
 
 export const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
 
-/** Metni eşleşen ve eşleşmeyen parçalara böler. Katlama uzunluğu korur, indisler özgün metinde de geçerlidir. */
+/** Splits text into matching and non-matching parts. Folding preserves length, so indices are valid in the original. */
 export function splitMatches(text: string, term: string) {
   const needle = foldText(term);
   if (!needle) return [{ text, match: false }];
@@ -32,7 +31,7 @@ export function splitMatches(text: string, term: string) {
   return parts;
 }
 
-/** Sohbet adı veya diğer üyelerin adı ya da kullanıcı adıyla eşleşir; kendi adımız her sohbeti getirmesin. */
+/** Matches the conversation title or another member's name or username; our own name must not match every chat. */
 export function conversationMatches(conversation: ConversationSummary, myId: string, term: string) {
   const needle = foldText(term);
   if (!needle) return true;
