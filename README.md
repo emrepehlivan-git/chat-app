@@ -39,7 +39,8 @@ npm run dev
 | `npm run dev` | Geliştirme sunucusu (Next + Socket.IO) |
 | `npm run build` / `npm start` | Üretim derlemesi ve çalıştırma |
 | `npm run typecheck` | Tip kontrolü |
-| `npm test` | Şifreleme testleri |
+| `npm test` | Şifreleme ve sunucu birim testleri (veritabanı gerektirmez) |
+| `npm run test:db` | Veritabanı testleri. Tabloları boşaltır; yalnızca adında `test` geçen veritabanında çalışır: `DATABASE_URL=postgres://chat:chat@127.0.0.1:54329/chat_test npm run test:db` |
 | `npm run db:generate` | `src/db/schema.ts` değişince yeni migration üretir |
 | `npm run db:studio` | Drizzle Studio |
 

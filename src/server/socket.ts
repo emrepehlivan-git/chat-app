@@ -3,7 +3,7 @@ import { Server } from "socket.io";
 import { auth, toPublicUser } from "@/lib/better-auth";
 import { logger } from "@/lib/logger";
 import { hitLimit } from "@/lib/rate-limit";
-import type { MessageEnvelope, PublicUser, SendAck } from "@/lib/types";
+import type { PublicUser, SendAck } from "@/lib/types";
 import {
   clearConversationSchema,
   deleteMessageSchema,
@@ -33,6 +33,7 @@ import {
   setReaction,
 } from "./chat-service";
 import { resolveClientIp } from "./client-ip";
+import { recipientsCurrent } from "./recipients";
 import { type ChatServer, sessionRoom, setIO, userRoom } from "./io";
 import { connect, disconnect, presenceAudience, presenceSnapshot } from "./presence";
 import { notifyOffline } from "./push";
@@ -48,22 +49,6 @@ function isSameOrigin(origin: string | undefined, host: string | undefined, forw
   } catch {
     return false;
   }
-}
-
-type MemberKey = { userId: string; keyId: string | null };
-
-/**
- * Her üye güncel anahtarıyla alıcı olmalı; yoksa biri mesajı okuyamaz. Güvenlik için değil
- * (o istemcidedir), bozuk zarfın geri dönüşü olmadan kaydedilmemesi için.
- */
-function recipientsCurrent(envelope: MessageEnvelope, members: MemberKey[], senderId: string) {
-  const currentKeys = new Map(members.map((m) => [m.userId, m.keyId]));
-  return (
-    envelope.senderKeyId === currentKeys.get(senderId) &&
-    envelope.recipients.length === members.length &&
-    new Set(envelope.recipients.map((r) => r.userId)).size === members.length &&
-    envelope.recipients.every((r) => currentKeys.get(r.userId) === r.keyId)
-  );
 }
 
 /** Birebir sohbette mesajlaşmayı engelleyen durumlar. Gruplarda engel yalnızca eklemeyi durdurur. */
