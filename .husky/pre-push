@@ -31,3 +31,11 @@ if [ -n "$TEST_DATABASE_URL" ]; then
 else
   echo "pre-push: database tests skipped (set TEST_DATABASE_URL to run them)"
 fi
+
+# Browser tests build the app and take a few minutes, so they are opt-in.
+if [ "$RUN_E2E" = "1" ]; then
+  echo "pre-push: browser tests"
+  npm run test:e2e
+else
+  echo "pre-push: browser tests skipped (set RUN_E2E=1 to run them)"
+fi

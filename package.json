@@ -12,6 +12,8 @@
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
     "admin": "tsx --env-file-if-exists=.env scripts/admin.ts",
+    "backup": "sh scripts/backup.sh",
+    "restore": "sh scripts/restore.sh",
     "test:db": "tsx --test --test-concurrency=1 tests/db/*.test.ts",
     "test:e2e": "playwright test",
     "lint": "eslint .",

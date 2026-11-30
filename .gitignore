@@ -16,3 +16,6 @@ next-env.d.ts
 # Playwright output
 /test-results/
 /playwright-report/
+
+# Backups (npm run backup)
+/backups/

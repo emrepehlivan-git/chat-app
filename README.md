@@ -26,6 +26,18 @@ The app opens at http://localhost:3000. Migrations are applied automatically whe
 | `APP_PORT` | `3000` | External port of the app. |
 | `DB_PORT` | `5432` | Database port on `127.0.0.1`. |
 
+### Backup and restore
+
+Messages live in the database and attachments in the `uploads` volume; a usable backup needs both.
+
+```bash
+npm run backup                              # writes backups/<UTC timestamp>/db.dump and uploads.tar.gz
+KEEP=7 BACKUP_DIR=/mnt/backups npm run backup   # custom location, keeps only the 7 newest backups
+npm run restore -- backups/20261130T120000Z     # replaces the current data; asks for confirmation
+```
+
+The backup runs while the app is up. The restore stops the app, replaces the database and the attachments, then starts it again; set `CONFIRM=yes` to skip the prompt in scripts. For scheduled backups, run `npm run backup` from cron and copy `backups/` off the machine: encrypted messages cannot be recovered from anywhere else.
+
 ## Local development
 
 ```bash
@@ -48,7 +60,7 @@ npm run dev
 | `npm run admin -- grant <username>` | Gives a user moderator rights (`revoke` takes them away). In Docker: `docker compose exec app node dist/admin.mjs grant <username>` |
 | `npm run test:e2e` | Browser tests (Playwright, Chromium). Builds the app and starts it on port 3100 against the `chat_e2e` database, which it creates. Install the browser once with `npx playwright install chromium`. |
 
-A Git `pre-push` hook (Husky, installed by `npm install`) runs the typecheck, lint, unit tests and a check that migrations match the schema; the push is aborted if any of them fails. Database tests also run when `TEST_DATABASE_URL` is set, for example `postgres://chat:chat@127.0.0.1:5432/chat_test`. To skip the hook once: `git push --no-verify`.
+A Git `pre-push` hook (Husky, installed by `npm install`) runs the typecheck, lint, unit tests and a check that migrations match the schema; the push is aborted if any of them fails. Database tests also run when `TEST_DATABASE_URL` is set, for example `postgres://chat:chat@127.0.0.1:5432/chat_test`, and browser tests when `RUN_E2E=1` is set (they build the app, so they take a few minutes). To skip the hook once: `git push --no-verify`.
 
 ## Localization
 
